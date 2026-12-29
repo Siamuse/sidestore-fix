@@ -206,6 +206,9 @@ def main():
     if total >= 40:
         reasons.append(f"auth error signal high: {total} issues/48h across codes")
 
+    # "broken" = environment rejection / 5xx HTML only; TLS/network
+    # failure is "degraded" (probe inconclusive) from compat_probe.
+    # Both alert, but only broken means compatibility is actually lost.
     alert = upstream_changed or verdict in ("broken", "degraded") or verdict_changed or any(
         r.startswith(("all official", "no healthy", "error ", "auth error",
                       "anisette server list")) for r in reasons)

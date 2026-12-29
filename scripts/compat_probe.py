@@ -19,12 +19,24 @@ exactly the way patched SideSign does:
 Verdict: ok / degraded / broken. This proves environment-gate
 compatibility (headers, serial, client-info, anisette identity are
 accepted), NOT full login.
+
+TLS: gsa.apple.com chains to an Apple private root that macOS/iOS
+trust natively but Ubuntu's CA bundle does not, so verification
+failed on the Linux runner (http_status=None, verdict broken) even
+though nothing was wrong with the gate. scripts/apple_roots.pem
+bundles Apple's private roots (fetched from
+apple.com/certificateauthority, fingerprints in that file and the
+README) and is loaded IN ADDITION to the system defaults for the
+GrandSlam request only. Verification and hostname checking stay
+on. A TLS/network failure is inconclusive (degraded), never broken:
+broken is reserved for environment-rejection ec codes and 5xx/HTML.
 """
 
 import json
 import os
 import plistlib
 import secrets
+import ssl
 import urllib.error
 import urllib.request
 
@@ -44,6 +56,21 @@ ENV_REJECT_CODES = {-20970: "client app identity rejected",
 FALLBACK_SERIAL = "C02000000000"
 GS_URL = "https://gsa.apple.com/grandslam/GsService2"
 PROBE_ID = "siamuse-compat-probe@example.invalid"
+APPLE_ROOTS_PEM = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "apple_roots.pem")
+
+
+def _grandslam_ssl_context():
+    """System defaults + Apple private roots (see module docstring).
+    If the bundle is missing, fall back to plain defaults rather
+    than disabling verification; the resulting TLS error is then
+    classified inconclusive/degraded."""
+    ctx = ssl.create_default_context()
+    try:
+        ctx.load_verify_locations(cafile=APPLE_ROOTS_PEM)
+    except (OSError, ssl.SSLError):
+        pass
+    return ctx
 
 
 def _get_json(url, timeout=6):
@@ -115,7 +142,8 @@ def grandslam_init(headers, with_app_identity=True):
     req = urllib.request.Request(GS_URL, data=body, headers=http_headers,
                                  method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=15,
+                                    context=_grandslam_ssl_context()) as resp:
             return resp.status, resp.read(262144)
     except urllib.error.HTTPError as e:
         if e.code == 429:
@@ -126,28 +154,38 @@ def grandslam_init(headers, with_app_identity=True):
 
 
 def interpret(status, body):
-    """Return (gate_ok, ec, em, note)."""
+    """Return (outcome, ec, em, note).
+
+    outcome is "gate_ok", "env_reject" (broken), or "inconclusive"
+    (TLS/network failure: the probe could not reach the gate, which
+    says nothing about compatibility -> degraded, not broken)."""
     if status is None:
         detail = body.decode("utf-8", "replace")[:200]
-        return False, None, None, f"network error reaching gsa.apple.com ({detail})"
+        return ("inconclusive", None, None,
+                f"TLS/network error reaching gsa.apple.com, probe "
+                f"inconclusive ({detail})")
     if status >= 500:
-        return False, None, None, f"HTTP {status} (edge/server error, not plist)"
+        return ("env_reject", None, None,
+                f"HTTP {status} (edge/server error, not plist)")
     try:
         parsed = plistlib.loads(body)
     except Exception:
-        return False, None, None, f"HTTP {status}, body is not a plist (HTML?)"
+        return ("env_reject", None, None,
+                f"HTTP {status}, body is not a plist (HTML?)")
     resp = parsed.get("Response", parsed) if isinstance(parsed, dict) else {}
     st = resp.get("Status", {}) if isinstance(resp, dict) else {}
     ec, em = st.get("ec"), st.get("em")
     if ec == 0:
         has_params = all(k in resp for k in ("c", "s", "i", "B"))
-        return True, ec, em, ("init parameters returned (c/s/i/B present)"
-                              if has_params else "ec=0 but init params missing")
+        return ("gate_ok", ec, em,
+                "init parameters returned (c/s/i/B present)"
+                if has_params else "ec=0 but init params missing")
     if ec in ENV_REJECT_CODES:
-        return False, ec, em, f"environment rejection: {ENV_REJECT_CODES[ec]}"
+        return ("env_reject", ec, em,
+                f"environment rejection: {ENV_REJECT_CODES[ec]}")
     # Any other ec is about the (nonexistent) account/identifier or the
     # SRP parameters, i.e. the environment gate let us through.
-    return True, ec, em, "gate passed; error is account/parameter level"
+    return "gate_ok", ec, em, "gate passed; error is account/parameter level"
 
 
 def probe(nodes, official_down):
@@ -168,18 +206,25 @@ def probe(nodes, official_down):
         reasons.append("client_info is Xcode identity (blocked class)")
 
     status, body = grandslam_init(headers, with_app_identity=True)
-    gate_ok, ec, em, note = interpret(status, body)
+    outcome, ec, em, note = interpret(status, body)
     result["grandslam"] = {"http_status": status, "ec": ec, "em": em,
-                           "note": note, "requests": 1}
-    if not gate_ok:
+                           "note": note, "outcome": outcome, "requests": 1}
+    if outcome == "inconclusive":
+        # TLS/network failure: gate compatibility unknown. Degraded,
+        # not broken, and no confirmation probe (it would hit the
+        # same transport problem).
+        reasons.append(f"GrandSlam probe inconclusive: {note}")
+        return "degraded", reasons, result
+    if outcome == "env_reject":
         reasons.append(f"GrandSlam gate: {note} (ec={ec}, em={em!r})")
         # One confirmation probe without app-identity headers, only to
         # distinguish header-gate behaviour. Total stays <=2/day.
         if ec == -20970:
             s2, b2 = grandslam_init(headers, with_app_identity=False)
-            ok2, ec2, em2, note2 = interpret(s2, b2)
+            outcome2, ec2, em2, note2 = interpret(s2, b2)
             result["grandslam"]["without_app_identity"] = {
-                "http_status": s2, "ec": ec2, "em": em2, "note": note2}
+                "http_status": s2, "ec": ec2, "em": em2, "note": note2,
+                "outcome": outcome2}
             result["grandslam"]["requests"] = 2
         return "broken", reasons, result
 
