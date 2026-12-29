@@ -1,0 +1,7 @@
+# The hot-patch signing key must NEVER be committed. It lives only
+# on the maintainer's machine (see README "Hot patch" section).
+# These patterns are a safety net against accidental adds.
+*.pem
+*.key
+hotpatch-signing-key*
+*signing-key*
