@@ -40,7 +40,25 @@ then-current stable.
   identity headers, serial fallback, `<Mac OS X;` normalization).
   Environment rejections (`-20970`/`-29004`/`-45061`/`-45063`, HTTP
   5xx/HTML) mean broken; account-level errors or returned init
-  parameters mean the gate passed. Verdict `ok`/`degraded`/`broken`
+  parameters mean the gate passed; a TLS/network failure means the
+  probe was inconclusive (`degraded`, not broken). TLS note:
+  `gsa.apple.com` chains to an Apple private root that macOS/iOS
+  trust natively but Ubuntu's CA bundle does not (first Actions run:
+  `http_status=None`, SSL verification error, false `broken`), so
+  `scripts/apple_roots.pem` bundles Apple's private roots and the
+  probe loads them in addition to the system defaults for the
+  GrandSlam request only — verification and hostname checking stay
+  on, never disabled. Roots fetched 2026-12-29 from Apple's official
+  https://www.apple.com/certificateauthority/ page: Apple Root CA
+  (`AppleIncRootCertificate.cer`, SHA-256
+  `B0:B1:73:0E:CB:C7:FF:45:05:14:2C:49:F1:29:5E:6E:DA:6B:CA:ED:7E:2C:68:C5:BE:91:B5:A1:10:01:F0:24`),
+  Apple Root CA - G2 (`AppleRootCA-G2.cer`, SHA-256
+  `C2:B9:B0:42:DD:57:83:0E:7D:11:7D:AC:55:AC:8A:E1:94:07:D3:8E:41:D8:8F:32:15:BC:3A:89:04:44:A0:50`),
+  Apple Root CA - G3 (`AppleRootCA-G3.cer`, SHA-256
+  `63:34:3A:BF:B8:9A:6A:03:EB:B5:7E:9B:3F:5F:A7:BE:7C:4F:5C:75:6F:30:17:B3:A8:C4:88:C3:65:3E:91:79`,
+  matching Apple's published G3 fingerprint). The macOS harness
+  needs none of this; the system trust store already has the roots.
+  Verdict `ok`/`degraded`/`broken`
   lands in `state.json`; the alert issue opens/updates on
   broken/degraded and closes on recovery. This proves
   environment-gate compatibility, not full login. Developer
