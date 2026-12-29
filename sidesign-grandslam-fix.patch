@@ -66,7 +66,7 @@ index 8c64485..66b90e8 100644
 +    static func isStaleIdentityError(_ error: Error, patch: HotPatch?) -> Bool {
 +        if let kitError = error as? AnisetteKit.AnisetteError,
 +           case .adiError(let code, _) = kitError,
-+           code == -45061 || patch?.staleIdentityErrorCodes?.contains(code) == true {
++           code == -45061 || patch?.staleIdentityErrorCodes?.contains(Int(code)) == true {
 +            return true
 +        }
 +        let text = error.localizedDescription.lowercased()
@@ -1455,7 +1455,7 @@ index 0000000..a8074df
 +    /// Whether an error message/code means the stored anisette
 +    /// identity was rejected, per this patch's extra rules.
 +    public func isStaleIdentityError(code: Int?, message: String) -> Bool {
-+        if let code, staleIdentityErrorCodes?.contains(code) == true {
++        if let code, staleIdentityErrorCodes?.contains(Int(code)) == true {
 +            return true
 +        }
 +        let lowered = message.lowercased()
