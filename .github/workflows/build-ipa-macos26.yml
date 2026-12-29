@@ -1,0 +1,88 @@
+name: Build patched SideStore IPA
+
+# Repeatable build: clone upstream SideStore fresh, apply our SideSign
+# GrandSlam + anisette recovery/health-ranking patch, build the unsigned
+# (fake-signed) IPA the same way upstream CI does
+# (make build fakesign ipa), upload as artifact.
+# Nothing is released or published; the IPA is an Actions artifact only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "Upstream SideStore ref (tag/branch). Empty = main HEAD (current patch base)."
+        required: false
+        default: ""
+  push:
+    paths:
+      - "patches/**"
+      - "scripts/try_rebase.py"
+      - ".github/workflows/build-ipa.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Clone upstream SideStore (with submodules)
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref }}
+        run: |
+          # Empty ref keeps the original behaviour (main HEAD), which is
+          # what the current patch is based on. A stable tag can be
+          # passed by daily-check when upstream releases; if the patch
+          # does not apply to that tag, the apply step fails loudly.
+          if [ -n "$UPSTREAM_REF" ]; then
+            git clone --depth 1 --branch "$UPSTREAM_REF" \
+              --recurse-submodules --shallow-submodules \
+              https://github.com/SideStore/SideStore.git upstream
+          else
+            git clone --depth 1 --recurse-submodules --shallow-submodules \
+              https://github.com/SideStore/SideStore.git upstream
+          fi
+          git -C upstream log --oneline -1
+          git -C upstream submodule status
+
+      - name: Apply patch pieces to SideSign (auto-drop incorporated)
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref }}
+        run: |
+          # try_rebase drops hunks upstream already merged and fails
+          # loudly (exit 3, per-hunk report) on real conflicts,
+          # instead of silently shipping unpatched or half-patched.
+          python3 scripts/try_rebase.py             --target upstream/Dependencies/SideSign             --patches-dir patches             --target-ref "${UPSTREAM_REF:-main}"             --markdown rebase-report.md             --apply
+          cat rebase-report.md >> "$GITHUB_STEP_SUMMARY"
+          git -C upstream/Dependencies/SideSign diff --stat
+
+      - name: Select Xcode 26.6 (macos-26 fallback runner)
+        uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: "26.6"
+
+      - name: Run SideSign tests (includes GrandSlam header tests)
+        working-directory: upstream/Dependencies/SideSign
+        run: swift test
+
+      - name: Install build tools
+        run: brew install ldid xcbeautify
+
+      - name: Build unsigned IPA (upstream Makefile route)
+        working-directory: upstream
+        run: |
+          set -o pipefail
+          NSUnbufferedIO=YES make -B build 2>&1 | xcbeautify --renderer github-actions
+          make fakesign
+          make ipa
+          ls -lh SideStore.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: SideStore-patched-ipa
+          path: upstream/SideStore.ipa
+          retention-days: 30
