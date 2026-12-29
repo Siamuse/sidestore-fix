@@ -1505,10 +1505,10 @@ index 0000000..0d527dc
 +    /// signatures. The matching private key lives only on the
 +    /// maintainer's machine; rotating it requires an app update
 +    /// (unavoidable — it is the trust root).
-+    static let embeddedPublicKeyBase64 = "1OQ98H9NffqGLcjt7LeNvfrVRQfZKyjteoadFWdqQKg="
++    public static let embeddedPublicKeyBase64 = "1OQ98H9NffqGLcjt7LeNvfrVRQfZKyjteoadFWdqQKg="
 +
-+    static let defaultPatchURL = URL(string: "https://raw.githubusercontent.com/Siamuse/sidestore-fix/main/hotpatch/patch.json")!
-+    static let defaultSignatureURL = URL(string: "https://raw.githubusercontent.com/Siamuse/sidestore-fix/main/hotpatch/patch.json.sig")!
++    public static let defaultPatchURL = URL(string: "https://raw.githubusercontent.com/Siamuse/sidestore-fix/main/hotpatch/patch.json")!
++    public static let defaultSignatureURL = URL(string: "https://raw.githubusercontent.com/Siamuse/sidestore-fix/main/hotpatch/patch.json.sig")!
 +
 +    /// Per-request fetch timeout. Two requests worst case (patch +
 +    /// signature), only when the ETag changed; a 304 is one request.
