@@ -1,0 +1,46 @@
+name: validate-hotpatch
+on:
+  push:
+    paths:
+      - "hotpatch/**"
+      - "scripts/sign_hotpatch.py"
+      - ".github/workflows/validate-hotpatch.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Validate schema and signature
+        run: python3 scripts/sign_hotpatch.py --verify
+      - name: Version must not go backwards
+        run: |
+          if git rev-parse HEAD~1 >/dev/null 2>&1 && git cat-file -e HEAD~1:hotpatch/patch.json 2>/dev/null; then
+            prev=$(git show HEAD~1:hotpatch/patch.json | python3 -c "import json,sys; print(json.load(sys.stdin)['version'])")
+            cur=$(python3 -c "import json; print(json.load(open('hotpatch/patch.json'))['version'])")
+            echo "previous version: $prev, current: $cur"
+            if [ "$cur" -lt "$prev" ]; then
+              echo "::error::hotpatch version went backwards ($prev -> $cur); apps reject downgrades"
+              exit 1
+            fi
+          else
+            echo "no previous hotpatch version to compare"
+          fi
+      - name: Alert on invalid hot patch
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="daily-check-alert"
+          number=$(gh issue list --search "in:title $title" --state open --json number --jq '.[0].number // empty')
+          body="validate-hotpatch failed for commit ${{ github.sha }}: the pushed hotpatch/patch.json is invalid (schema, signature, expiry or version). Apps will reject it and keep the previous patch. See the workflow run for details."
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
