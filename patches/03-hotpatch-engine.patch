@@ -1,0 +1,1133 @@
+diff --git a/Sources/HotPatch/HotPatch.swift b/Sources/HotPatch/HotPatch.swift
+new file mode 100644
+index 0000000..a8074df
+--- /dev/null
++++ b/Sources/HotPatch/HotPatch.swift
+@@ -0,0 +1,487 @@
++//
++//  HotPatch.swift
++//  SideSign
++//
++//  Declarative hot-patch rules fetched from GitHub at login time, so
++//  Apple-side GrandSlam/anisette changes can be fixed without
++//  reinstalling the app (which is impossible once the profile has
++//  expired and login is broken). Patches are Ed25519-signed; see
++//  HotPatchEngine for fetch/verify/cache and the build repo README
++//  for the threat model.
++//
++//  Security invariants enforced here, even for a correctly signed
++//  patch:
++//  - Endpoint URLs are never configurable. A patch cannot redirect
++//    authentication (and with it the password) anywhere.
++//  - Header rules may only add allowlisted headers (X-Apple-* plus a
++//    small explicit list). Authorization/Cookie/Host/Content-* and
++//    friends are rejected, as are CR/LF or control characters in any
++//    value (header injection).
++//  - cpd rules cannot touch the anisette identity keys
++//    (X-Apple-I-MD, machine ID, device ID, ...). Rules never see the
++//    password, tokens, adi_pb or the Apple ID; they only transform
++//    header names/values, non-secret cpd keys, the server list and
++//    error-code handling.
++//  - Anisette servers must be https URLs, count-capped.
++//  - Size, count and length caps everywhere; any violation rejects
++//    the whole patch (fail-open to the previous patch / defaults).
++//
++//  v1 is declarative JSON only. JavaScript hooks were considered and
++//  deliberately left out: JavaScriptCore offers no reliable way to
++//  interrupt a running script, so a buggy or malicious hook could
++//  hang login indefinitely. The schemaVersion field leaves room to
++//  add a bounded interpreter later via a normal app update.
++//
++
++import Foundation
++
++/// One signed hot patch. All rule fields are optional; absent fields
++/// leave the built-in behavior untouched.
++public struct HotPatch: Codable, Sendable, Equatable {
++    public var schemaVersion: Int
++    /// Monotonic. The engine rejects versions <= the highest seen
++    /// (replay/downgrade protection); to revert content, publish the
++    /// reverted content under a new, higher version.
++    public var version: Int
++    /// ISO 8601 timestamps. An expired patch is not applied; the app
++    /// falls back to built-in defaults rather than running stale
++    /// rules forever.
++    public var issuedAt: String
++    public var expiresAt: String
++    public var comment: String?
++
++    /// GrandSlam headers to add/override (allowlist-validated).
++    public var grandSlamHeaders: [String: String]?
++    /// GrandSlam headers to remove.
++    public var removeGrandSlamHeaders: [String]?
++    /// Literal replacements applied to X-MMe-Client-Info after the
++    /// built-in "<macOS;" -> "<Mac OS X;" normalization.
++    public var clientInfoReplacements: [Replacement]?
++    /// Serial used when the anisette identity reports "" or "0".
++    public var serialFallback: String?
++    /// Serial always presented, overriding the identity's own.
++    public var serialOverride: String?
++    /// client-provided-data (cpd) keys to add/override in the
++    /// GrandSlam init/complete/apptokens parameters. Identity keys
++    /// are denylisted.
++    public var cpd: [String: HotPatchValue]?
++    public var removeCpdKeys: [String]?
++    /// Anisette servers (https only) tried before the caller's list.
++    public var anisetteServers: [String]?
++    /// Extra GrandSlam error codes / message markers that mean the
++    /// stored anisette identity was rejected (stale-identity
++    /// recovery), on top of the built-in -45061 handling.
++    public var staleIdentityErrorCodes: [Int]?
++    public var staleIdentityMarkers: [String]?
++    /// Per-error-code retry rules for the GrandSlam init step.
++    public var errorRules: [ErrorRule]?
++    public var flags: Flags?
++
++    public struct Replacement: Codable, Sendable, Equatable {
++        public var find: String
++        public var replace: String
++        public init(find: String, replace: String) {
++            self.find = find
++            self.replace = replace
++        }
++    }
++
++    public struct ErrorRule: Codable, Sendable, Equatable {
++        public var errorCode: Int
++        /// Only "retry" exists in schema v1: resend the init request
++        /// once with these headers / serial applied.
++        public var action: String
++        public var headers: [String: String]?
++        public var serialOverride: String?
++        public init(errorCode: Int, action: String = "retry",
++                    headers: [String: String]? = nil, serialOverride: String? = nil) {
++            self.errorCode = errorCode
++            self.action = action
++            self.headers = headers
++            self.serialOverride = serialOverride
++        }
++    }
++
++    public struct Flags: Codable, Sendable, Equatable {
++        /// One ephemeral URLSession per GrandSlam request (built-in
++        /// default true; Apple's edge 503s pooled connections).
++        public var perRequestSession: Bool?
++        public init(perRequestSession: Bool? = nil) {
++            self.perRequestSession = perRequestSession
++        }
++    }
++
++    public init(schemaVersion: Int = 1, version: Int, issuedAt: String, expiresAt: String,
++                comment: String? = nil,
++                grandSlamHeaders: [String: String]? = nil,
++                removeGrandSlamHeaders: [String]? = nil,
++                clientInfoReplacements: [Replacement]? = nil,
++                serialFallback: String? = nil,
++                serialOverride: String? = nil,
++                cpd: [String: HotPatchValue]? = nil,
++                removeCpdKeys: [String]? = nil,
++                anisetteServers: [String]? = nil,
++                staleIdentityErrorCodes: [Int]? = nil,
++                staleIdentityMarkers: [String]? = nil,
++                errorRules: [ErrorRule]? = nil,
++                flags: Flags? = nil) {
++        self.schemaVersion = schemaVersion
++        self.version = version
++        self.issuedAt = issuedAt
++        self.expiresAt = expiresAt
++        self.comment = comment
++        self.grandSlamHeaders = grandSlamHeaders
++        self.removeGrandSlamHeaders = removeGrandSlamHeaders
++        self.clientInfoReplacements = clientInfoReplacements
++        self.serialFallback = serialFallback
++        self.serialOverride = serialOverride
++        self.cpd = cpd
++        self.removeCpdKeys = removeCpdKeys
++        self.anisetteServers = anisetteServers
++        self.staleIdentityErrorCodes = staleIdentityErrorCodes
++        self.staleIdentityMarkers = staleIdentityMarkers
++        self.errorRules = errorRules
++        self.flags = flags
++    }
++}
++
++/// Scalar cpd value. No nested structures: cpd overrides stay simple
++/// and cannot smuggle arbitrary plist payloads.
++public enum HotPatchValue: Codable, Sendable, Equatable {
++    case string(String)
++    case bool(Bool)
++    case int(Int)
++    case double(Double)
++
++    public init(from decoder: Decoder) throws {
++        let container = try decoder.singleValueContainer()
++        if let value = try? container.decode(Bool.self) {
++            self = .bool(value)
++        } else if let value = try? container.decode(Int.self) {
++            self = .int(value)
++        } else if let value = try? container.decode(Double.self) {
++            self = .double(value)
++        } else if let value = try? container.decode(String.self) {
++            self = .string(value)
++        } else {
++            throw DecodingError.typeMismatch(
++                HotPatchValue.self,
++                DecodingError.Context(codingPath: decoder.codingPath,
++                                      debugDescription: "cpd values must be string, bool or number"))
++        }
++    }
++
++    public func encode(to encoder: Encoder) throws {
++        var container = encoder.singleValueContainer()
++        switch self {
++        case .string(let value): try container.encode(value)
++        case .bool(let value): try container.encode(value)
++        case .int(let value): try container.encode(value)
++        case .double(let value): try container.encode(value)
++        }
++    }
++
++    var sendableValue: any Sendable {
++        switch self {
++        case .string(let value): return value
++        case .bool(let value): return value
++        case .int(let value): return value
++        case .double(let value): return value
++        }
++    }
++}
++
++// MARK: - Validation
++
++extension HotPatch {
++    /// Hard cap on the signed patch file size.
++    public static let maxPatchBytes = 256 * 1024
++    static let maxHeaderValueLength = 512
++    static let maxServers = 20
++    static let maxRules = 20
++
++    /// Headers a patch may add/override beyond the X-Apple-* pattern.
++    static let explicitlyAllowedHeaders: Set<String> = [
++        "user-agent", "accept-language", "x-xcode-version", "x-mme-client-info",
++    ]
++    /// Never settable/removable by a patch, whatever the pattern says.
++    static let forbiddenHeaders: Set<String> = [
++        "authorization", "cookie", "host", "content-length", "content-type",
++        "connection", "transfer-encoding", "x-apple-identity-token",
++        "x-apple-i-md", "x-apple-i-md-m", "x-apple-i-md-lu", "x-apple-i-md-rinfo",
++    ]
++    /// cpd keys carrying anisette identity; a patch must not forge or
++    /// strip them.
++    static let protectedCpdKeys: Set<String> = [
++        "X-Apple-I-MD", "X-Apple-I-MD-M", "X-Apple-I-MD-LU",
++        "X-Apple-I-MD-RINFO", "X-Mme-Device-Id",
++    ]
++
++    static func isAllowedHeaderName(_ name: String) -> Bool {
++        let lower = name.lowercased()
++        if forbiddenHeaders.contains(lower) { return false }
++        if explicitlyAllowedHeaders.contains(lower) { return true }
++        // X-Apple-* pattern, token characters only.
++        guard lower.hasPrefix("x-apple-"), name.count <= 64 else { return false }
++        return name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
++    }
++
++    /// Header values / replacement strings: no CR, LF or other
++    /// control characters (header injection), length-capped.
++    static func isSafeValue(_ value: String, maxLength: Int = maxHeaderValueLength) -> Bool {
++        guard value.count <= maxLength else { return false }
++        return value.unicodeScalars.allSatisfy { scalar in
++            scalar.value >= 0x20 && scalar.value != 0x7F
++        }
++    }
++
++    static func isValidSerial(_ serial: String) -> Bool {
++        (4...32).contains(serial.count)
++            && serial.allSatisfy { $0.isLetter || $0.isNumber }
++    }
++
++    static func parseISO8601(_ string: String) -> Date? {
++        let formatter = ISO8601DateFormatter()
++        formatter.formatOptions = [.withInternetDateTime]
++        return formatter.date(from: string)
++    }
++
++    public func isExpired(now: Date) -> Bool {
++        guard let expiry = Self.parseISO8601(expiresAt) else { return true }
++        return now > expiry
++    }
++
++    /// All validation problems; empty means the patch may be applied.
++    /// Expiry is checked against `now` here as well as at apply time.
++    public func validationProblems(now: Date) -> [String] {
++        var problems: [String] = []
++        if schemaVersion != 1 {
++            problems.append("unsupported schemaVersion \(schemaVersion)")
++        }
++        if version < 1 {
++            problems.append("version must be >= 1")
++        }
++        guard let issued = Self.parseISO8601(issuedAt) else {
++            problems.append("issuedAt is not ISO 8601")
++            return problems
++        }
++        guard let expiry = Self.parseISO8601(expiresAt) else {
++            problems.append("expiresAt is not ISO 8601")
++            return problems
++        }
++        if expiry <= issued {
++            problems.append("expiresAt must be after issuedAt")
++        }
++        // Refuse patches claiming to be from the future (clock games
++        // around expiry) and patches already expired.
++        if issued > now.addingTimeInterval(24 * 3600) {
++            problems.append("issuedAt is in the future")
++        }
++        if now > expiry {
++            problems.append("patch expired at \(expiresAt)")
++        }
++        // Cap total validity so a leaked-but-valid patch cannot pin
++        // stale rules for years.
++        if expiry.timeIntervalSince(issued) > 366 * 24 * 3600 {
++            problems.append("validity window longer than one year")
++        }
++
++        func checkHeaders(_ headers: [String: String]?, field: String) {
++            guard let headers else { return }
++            if headers.count > Self.maxRules {
++                problems.append("\(field): too many headers")
++            }
++            for (name, value) in headers {
++                if !Self.isAllowedHeaderName(name) {
++                    problems.append("\(field): header not allowlisted: \(name)")
++                }
++                if !Self.isSafeValue(value) {
++                    problems.append("\(field): unsafe value for \(name)")
++                }
++            }
++        }
++        checkHeaders(grandSlamHeaders, field: "grandSlamHeaders")
++        if let removeGrandSlamHeaders {
++            if removeGrandSlamHeaders.count > Self.maxRules {
++                problems.append("removeGrandSlamHeaders: too many headers")
++            }
++            for name in removeGrandSlamHeaders where !Self.isAllowedHeaderName(name) {
++                problems.append("removeGrandSlamHeaders: header not allowlisted: \(name)")
++            }
++        }
++
++        if let clientInfoReplacements {
++            if clientInfoReplacements.count > Self.maxRules {
++                problems.append("clientInfoReplacements: too many rules")
++            }
++            for rule in clientInfoReplacements {
++                if rule.find.isEmpty || !Self.isSafeValue(rule.find, maxLength: 128)
++                    || !Self.isSafeValue(rule.replace, maxLength: 128) {
++                    problems.append("clientInfoReplacements: unsafe rule")
++                }
++            }
++        }
++
++        if let serialFallback, !Self.isValidSerial(serialFallback) {
++            problems.append("serialFallback is not a plausible serial")
++        }
++        if let serialOverride, !Self.isValidSerial(serialOverride) {
++            problems.append("serialOverride is not a plausible serial")
++        }
++
++        if let cpd {
++            if cpd.count > Self.maxRules {
++                problems.append("cpd: too many keys")
++            }
++            for (key, value) in cpd {
++                if Self.protectedCpdKeys.contains(key) {
++                    problems.append("cpd: protected key \(key)")
++                }
++                if key.isEmpty || key.count > 64
++                    || !key.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "." }) {
++                    problems.append("cpd: unsafe key \(key)")
++                }
++                if case .string(let string) = value, !Self.isSafeValue(string) {
++                    problems.append("cpd: unsafe value for \(key)")
++                }
++            }
++        }
++        if let removeCpdKeys {
++            for key in removeCpdKeys where Self.protectedCpdKeys.contains(key) {
++                problems.append("removeCpdKeys: protected key \(key)")
++            }
++        }
++
++        if let anisetteServers {
++            if anisetteServers.count > Self.maxServers {
++                problems.append("anisetteServers: too many servers")
++            }
++            for server in anisetteServers {
++                guard let url = URL(string: server),
++                      url.scheme?.lowercased() == "https",
++                      let host = url.host, !host.isEmpty,
++                      url.user == nil, url.password == nil else {
++                    problems.append("anisetteServers: not an https URL without credentials: \(server)")
++                    continue
++                }
++            }
++        }
++
++        if let staleIdentityMarkers {
++            if staleIdentityMarkers.count > Self.maxRules {
++                problems.append("staleIdentityMarkers: too many markers")
++            }
++            for marker in staleIdentityMarkers
++            where marker.isEmpty || !Self.isSafeValue(marker, maxLength: 128) {
++                problems.append("staleIdentityMarkers: unsafe marker")
++            }
++        }
++
++        if let errorRules {
++            if errorRules.count > Self.maxRules {
++                problems.append("errorRules: too many rules")
++            }
++            for rule in errorRules {
++                if rule.action != "retry" {
++                    problems.append("errorRules: unsupported action \(rule.action)")
++                }
++                checkHeaders(rule.headers, field: "errorRules[\(rule.errorCode)].headers")
++                if let serial = rule.serialOverride, !Self.isValidSerial(serial) {
++                    problems.append("errorRules[\(rule.errorCode)]: implausible serialOverride")
++                }
++            }
++        }
++
++        return problems
++    }
++}
++
++// MARK: - Rule application
++//
++// These helpers only ever receive header dictionaries, client-info
++// strings, serials, cpd dictionaries and server lists. Passwords,
++// tokens, adi_pb and the Apple ID are never passed in.
++
++extension HotPatch {
++    /// Apply header add/override/remove rules to a header dictionary.
++    /// Names are matched case-insensitively so a rule cannot create a
++    /// duplicate differing only by case.
++    public func applyHeaders(to headers: inout [String: String]) {
++        if let removeGrandSlamHeaders {
++            for name in removeGrandSlamHeaders {
++                for key in headers.keys where key.lowercased() == name.lowercased() {
++                    headers.removeValue(forKey: key)
++                }
++            }
++        }
++        if let grandSlamHeaders {
++            for (name, value) in grandSlamHeaders {
++                for key in headers.keys where key.lowercased() == name.lowercased() && key != name {
++                    headers.removeValue(forKey: key)
++                }
++                headers[name] = value
++            }
++        }
++    }
++
++    public func transformedClientInfo(_ clientInfo: String) -> String {
++        var result = clientInfo
++        for rule in clientInfoReplacements ?? [] where !rule.find.isEmpty {
++            result = result.replacingOccurrences(of: rule.find, with: rule.replace)
++        }
++        return result
++    }
++
++    /// Serial to present: explicit override wins; a missing/"0"
++    /// serial uses the patch fallback (or the built-in one).
++    public func resolvedSerial(current: String, builtInFallback: String) -> String {
++        if let serialOverride {
++            return serialOverride
++        }
++        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
++        if trimmed.isEmpty || trimmed == "0" {
++            return serialFallback ?? builtInFallback
++        }
++        return trimmed
++    }
++
++    public func applyCpd(to cpd: inout [String: any Sendable]) {
++        for key in removeCpdKeys ?? [] where !Self.protectedCpdKeys.contains(key) {
++            cpd.removeValue(forKey: key)
++        }
++        for (key, value) in self.cpd ?? [:] where !Self.protectedCpdKeys.contains(key) {
++            cpd[key] = value.sendableValue
++        }
++    }
++
++    public var anisetteServerURLs: [URL] {
++        (anisetteServers ?? []).compactMap { URL(string: $0) }
++    }
++
++    /// Patch servers first (they are the curated, known-healthy
++    /// list), then the caller's servers as fallback, deduplicated.
++    public static func mergedServers(caller: [URL], patch: HotPatch?) -> [URL] {
++        guard let patch, !patch.anisetteServerURLs.isEmpty else { return caller }
++        var merged: [URL] = []
++        for url in patch.anisetteServerURLs + caller where !merged.contains(url) {
++            merged.append(url)
++        }
++        return merged
++    }
++
++    public func errorRule(for errorCode: Int) -> ErrorRule? {
++        errorRules?.first { $0.errorCode == errorCode && $0.action == "retry" }
++    }
++
++    /// Whether an error message/code means the stored anisette
++    /// identity was rejected, per this patch's extra rules.
++    public func isStaleIdentityError(code: Int?, message: String) -> Bool {
++        if let code, staleIdentityErrorCodes?.contains(code) == true {
++            return true
++        }
++        let lowered = message.lowercased()
++        return (staleIdentityMarkers ?? []).contains {
++            !$0.isEmpty && lowered.contains($0.lowercased())
++        }
++    }
++}
+diff --git a/Sources/HotPatch/HotPatchEngine.swift b/Sources/HotPatch/HotPatchEngine.swift
+new file mode 100644
+index 0000000..0d527dc
+--- /dev/null
++++ b/Sources/HotPatch/HotPatchEngine.swift
+@@ -0,0 +1,327 @@
++//
++//  HotPatchEngine.swift
++//  SideSign
++//
++//  Fetches, verifies and caches declarative hot patches (see
++//  HotPatch.swift) from the Siamuse/sidestore-fix GitHub repo.
++//
++//  Trust model: GitHub is only a distribution channel, not a trust
++//  root. A patch is applied only if its Ed25519 signature verifies
++//  against the public key embedded below; the private key never
++//  leaves the maintainer's machine (never in the repo, never in
++//  Actions). Repo/account compromise or a MITM on
++//  raw.githubusercontent.com therefore cannot forge a patch — at
++//  worst they can withhold updates or replay an old signed patch,
++//  which the monotonic-version check rejects.
++//
++//  Failure model: fail-open everywhere. Fetch/verify/parse problems
++//  keep the previously accepted patch, or the built-in defaults if
++//  there is none. A patch that passes signature+validation but then
++//  fails Apple's environment gate is rolled back to the
++//  last-known-good patch (the last one that passed the gate), and
++//  that version is not re-applied; only a newer version supersedes
++//  it. Fetching is time-bounded so login never hangs on GitHub.
++//
++
++import Foundation
++import Crypto
++
++public final class HotPatchEngine: @unchecked Sendable {
++    public static let shared = HotPatchEngine()
++
++    /// Ed25519 public key (raw 32 bytes, base64) for patch
++    /// signatures. The matching private key lives only on the
++    /// maintainer's machine; rotating it requires an app update
++    /// (unavoidable — it is the trust root).
++    static let embeddedPublicKeyBase64 = "1OQ98H9NffqGLcjt7LeNvfrVRQfZKyjteoadFWdqQKg="
++
++    static let defaultPatchURL = URL(string: "https://raw.githubusercontent.com/Siamuse/sidestore-fix/main/hotpatch/patch.json")!
++    static let defaultSignatureURL = URL(string: "https://raw.githubusercontent.com/Siamuse/sidestore-fix/main/hotpatch/patch.json.sig")!
++
++    /// Per-request fetch timeout. Two requests worst case (patch +
++    /// signature), only when the ETag changed; a 304 is one request.
++    static let fetchTimeout: TimeInterval = 2.5
++    /// Minimum interval between refresh attempts, so repeated login
++    /// attempts do not hammer GitHub. Emergency patches still land
++    /// within a minute of the next login.
++    static let refreshThrottle: TimeInterval = 60
++
++    public typealias Fetcher = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
++
++    private struct Meta: Codable {
++        var highestVersionSeen: Int = 0
++        var etag: String?
++        var lastFetchEpoch: Double = 0
++        var lastKnownGoodVersion: Int?
++        var failedVersion: Int?
++    }
++
++    private let lock = NSLock()
++    private let storageDirectory: URL
++    private let publicKey: Curve25519.Signing.PublicKey?
++    private let patchURL: URL
++    private let signatureURL: URL
++    private let fetcher: Fetcher
++    private let now: @Sendable () -> Date
++
++    private var meta = Meta()
++    private var current: HotPatch?
++    private var lastKnownGood: HotPatch?
++    private var active: HotPatch?
++
++    public init(storageDirectory: URL? = nil,
++                publicKeyBase64: String = HotPatchEngine.embeddedPublicKeyBase64,
++                patchURL: URL = HotPatchEngine.defaultPatchURL,
++                signatureURL: URL = HotPatchEngine.defaultSignatureURL,
++                fetcher: Fetcher? = nil,
++                now: @escaping @Sendable () -> Date = { Date() }) {
++        self.storageDirectory = storageDirectory ?? Self.defaultStorageDirectory()
++        self.publicKey = Data(base64Encoded: publicKeyBase64)
++            .flatMap { try? Curve25519.Signing.PublicKey(rawRepresentation: $0) }
++        self.patchURL = patchURL
++        self.signatureURL = signatureURL
++        self.fetcher = fetcher ?? Self.defaultFetcher
++        self.now = now
++        loadCached()
++    }
++
++    private static func defaultStorageDirectory() -> URL {
++        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
++            ?? FileManager.default.temporaryDirectory
++        return base.appendingPathComponent("SideSignHotPatch", isDirectory: true)
++    }
++
++    private static func defaultFetcher(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
++        let configuration = URLSessionConfiguration.ephemeral
++        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
++        let session = URLSession(configuration: configuration)
++        defer { session.invalidateAndCancel() }
++        let (data, response) = try await session.data(for: request)
++        guard let http = response as? HTTPURLResponse else {
++            throw URLError(.badServerResponse)
++        }
++        return (data, http)
++    }
++
++    // MARK: - Synchronous access for request construction
++
++    /// The patch to apply right now, or nil for built-in defaults.
++    /// Synchronous and network-free: hooks in request construction
++    /// must never block on GitHub. Expiry is re-checked here so a
++    /// patch stops applying the moment it expires.
++    public func currentPatch() -> HotPatch? {
++        lock.lock()
++        defer { lock.unlock() }
++        guard let active, !active.isExpired(now: now()) else { return nil }
++        return active
++    }
++
++    public var activeVersion: Int? {
++        currentPatch()?.version
++    }
++
++    // MARK: - Fetch / verify / accept
++
++    /// Refresh from GitHub if the throttle interval has passed.
++    /// Never throws: any failure keeps the current state (fail-open).
++    public func refreshIfNeeded(force: Bool = false) async {
++        let shouldFetch: Bool = lock.withLock {
++            force || now().timeIntervalSince1970 - meta.lastFetchEpoch >= Self.refreshThrottle
++        }
++        guard shouldFetch else { return }
++        // Record the attempt up front so a hanging/failing network
++        // is not retried on every login step.
++        lock.withLock {
++            meta.lastFetchEpoch = now().timeIntervalSince1970
++            saveMetaLocked()
++        }
++
++        do {
++            var request = URLRequest(url: patchURL)
++            request.timeoutInterval = Self.fetchTimeout
++            request.cachePolicy = .reloadIgnoringLocalCacheData
++            if let etag = lock.withLock({ meta.etag }) {
++                request.setValue(etag, forHTTPHeaderField: "If-None-Match")
++            }
++            let (data, response) = try await fetcher(request)
++            if response.statusCode == 304 {
++                return
++            }
++            guard response.statusCode == 200 else {
++                debugLog("[HotPatch] Fetch failed: HTTP \(response.statusCode); keeping current patch")
++                return
++            }
++            guard data.count <= HotPatch.maxPatchBytes else {
++                debugLog("[HotPatch] Fetched patch oversize (\(data.count) bytes); rejected")
++                return
++            }
++
++            var sigRequest = URLRequest(url: signatureURL)
++            sigRequest.timeoutInterval = Self.fetchTimeout
++            sigRequest.cachePolicy = .reloadIgnoringLocalCacheData
++            let (sigData, sigResponse) = try await fetcher(sigRequest)
++            guard sigResponse.statusCode == 200,
++                  let signature = Data(base64Encoded: String(decoding: sigData, as: UTF8.self)
++                      .trimmingCharacters(in: .whitespacesAndNewlines)) else {
++                debugLog("[HotPatch] Signature fetch failed; keeping current patch")
++                return
++            }
++
++            let etag = response.value(forHTTPHeaderField: "ETag")
++            if accept(patchData: data, signature: signature) {
++                lock.withLock {
++                    meta.etag = etag
++                    saveMetaLocked()
++                }
++            }
++        } catch {
++            debugLog("[HotPatch] Refresh failed (\(error.localizedDescription)); keeping current patch")
++        }
++    }
++
++    /// Verify and, if acceptable, activate a patch. Returns whether
++    /// it was accepted. Rejection reasons: bad signature, oversize,
++    /// unparseable, schema/validation problems, expired, or
++    /// version <= highest seen (replay/downgrade) other than the
++    /// exact patch already held.
++    @discardableResult
++    func accept(patchData: Data, signature: Data) -> Bool {
++        guard patchData.count <= HotPatch.maxPatchBytes else {
++            debugLog("[HotPatch] Rejected: oversize (\(patchData.count) bytes)")
++            return false
++        }
++        guard let publicKey, publicKey.isValidSignature(signature, for: patchData) else {
++            debugLog("[HotPatch] Rejected: signature verification failed")
++            return false
++        }
++        let patch: HotPatch
++        do {
++            patch = try JSONDecoder().decode(HotPatch.self, from: patchData)
++        } catch {
++            debugLog("[HotPatch] Rejected: unparseable (\(error.localizedDescription))")
++            return false
++        }
++        let problems = patch.validationProblems(now: now())
++        guard problems.isEmpty else {
++            debugLog("[HotPatch] Rejected v\(patch.version): \(problems.joined(separator: "; "))")
++            return false
++        }
++
++        return lock.withLock {
++            if patch.version < meta.highestVersionSeen {
++                debugLog("[HotPatch] Rejected v\(patch.version): downgrade (highest seen v\(meta.highestVersionSeen))")
++                return false
++            }
++            if patch.version == meta.failedVersion {
++                debugLog("[HotPatch] Rejected v\(patch.version): previously failed the environment gate")
++                return false
++            }
++            if patch.version == meta.highestVersionSeen {
++                // Re-fetch of the patch we already hold is fine;
++                // anything else at this version is a replay variant.
++                guard current?.version == patch.version, current == patch else {
++                    debugLog("[HotPatch] Rejected v\(patch.version): same version, different content")
++                    return false
++                }
++                return true
++            }
++            current = patch
++            active = patch
++            meta.highestVersionSeen = patch.version
++            savePatchLocked(patchData: patchData, signature: signature, name: "current")
++            saveMetaLocked()
++            debugLog("[HotPatch] Accepted v\(patch.version)")
++            return true
++        }
++    }
++
++    // MARK: - Last-known-good tracking
++
++    /// The active patch just passed Apple's environment gate
++    /// (GrandSlam returned ec == 0 with it applied). Promote it to
++    /// last-known-good.
++    public func noteGateSuccess() {
++        lock.withLock {
++            guard let active, meta.lastKnownGoodVersion != active.version else { return }
++            lastKnownGood = active
++            meta.lastKnownGoodVersion = active.version
++            if let data = try? Data(contentsOf: fileURL("current.json")),
++               let sig = try? Data(contentsOf: fileURL("current.sig")) {
++                savePatchLocked(patchData: data, signature: sig, name: "last-known-good")
++            }
++            saveMetaLocked()
++            debugLog("[HotPatch] v\(active.version) is now last-known-good")
++        }
++    }
++
++    /// The active patch just failed Apple's environment gate with an
++    /// environment-rejection error code. Roll back to
++    /// last-known-good (or built-in defaults) and do not re-apply
++    /// this version; only a newer signed version supersedes it.
++    public func noteEnvironmentFailure() {
++        lock.withLock {
++            guard let active, active.version != meta.lastKnownGoodVersion else { return }
++            meta.failedVersion = active.version
++            self.active = lastKnownGood
++            saveMetaLocked()
++            debugLog("[HotPatch] v\(active.version) failed the environment gate; rolled back to \(lastKnownGood.map { "v\($0.version)" } ?? "built-in defaults")")
++        }
++    }
++
++    // MARK: - Persistence (app container)
++
++    private func fileURL(_ name: String) -> URL {
++        storageDirectory.appendingPathComponent(name)
++    }
++
++    private func loadCached() {
++        if let data = try? Data(contentsOf: fileURL("meta.json")),
++           let decoded = try? JSONDecoder().decode(Meta.self, from: data) {
++            meta = decoded
++        }
++        current = loadVerifiedPatch(name: "current")
++        lastKnownGood = loadVerifiedPatch(name: "last-known-good")
++        if let current, current.version == meta.failedVersion {
++            active = lastKnownGood
++        } else {
++            active = current
++        }
++        if let active {
++            debugLog("[HotPatch] Loaded cached v\(active.version) (highest seen v\(meta.highestVersionSeen))")
++        }
++    }
++
++    /// Cached patches are re-verified on load: container tampering
++    /// gets the same signature check as the network path.
++    private func loadVerifiedPatch(name: String) -> HotPatch? {
++        guard let data = try? Data(contentsOf: fileURL("\(name).json")),
++              data.count <= HotPatch.maxPatchBytes,
++              let sigData = try? Data(contentsOf: fileURL("\(name).sig")),
++              let publicKey, publicKey.isValidSignature(sigData, for: data),
++              let patch = try? JSONDecoder().decode(HotPatch.self, from: data),
++              patch.validationProblems(now: now()).isEmpty else {
++            return nil
++        }
++        return patch
++    }
++
++    private func savePatchLocked(patchData: Data, signature: Data, name: String) {
++        do {
++            try FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
++            try patchData.write(to: fileURL("\(name).json"), options: .atomic)
++            try signature.write(to: fileURL("\(name).sig"), options: .atomic)
++        } catch {
++            debugLog("[HotPatch] Could not persist \(name) patch: \(error.localizedDescription)")
++        }
++    }
++
++    private func saveMetaLocked() {
++        do {
++            try FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
++            let data = try JSONEncoder().encode(meta)
++            try data.write(to: fileURL("meta.json"), options: .atomic)
++        } catch {
++            debugLog("[HotPatch] Could not persist meta: \(error.localizedDescription)")
++        }
++    }
++}
+diff --git a/Tests/SideSignTests/HotPatchTests.swift b/Tests/SideSignTests/HotPatchTests.swift
+new file mode 100644
+index 0000000..0ff06b3
+--- /dev/null
++++ b/Tests/SideSignTests/HotPatchTests.swift
+@@ -0,0 +1,301 @@
++import Foundation
++import Testing
++import Crypto
++@testable import SideSign
++
++@Suite("HotPatch Engine Tests")
++struct HotPatchTests {
++    // Fixed "now" so issued/expiry windows are deterministic.
++    private let now = ISO8601DateFormatter().date(from: "2026-12-29T00:00:00Z")!
++
++    private func makePatch(version: Int = 1,
++                           issuedAt: String = "2026-12-29T00:00:00Z",
++                           expiresAt: String = "2027-03-29T00:00:00Z",
++                           headers: [String: String]? = ["X-Apple-Client-App-Name": "SideStore"],
++                           serialFallback: String? = "C02000000000") -> HotPatch {
++        HotPatch(version: version, issuedAt: issuedAt, expiresAt: expiresAt,
++                 grandSlamHeaders: headers,
++                 clientInfoReplacements: [.init(find: "<macOS;", replace: "<Mac OS X;")],
++                 serialFallback: serialFallback,
++                 anisetteServers: ["https://mac-ani.jkcoxson.com"],
++                 errorRules: [.init(errorCode: -29004, serialOverride: "C02000000000")])
++    }
++
++    private func makeEngine(key: Curve25519.Signing.PrivateKey) throws -> (HotPatchEngine, URL) {
++        let dir = FileManager.default.temporaryDirectory
++            .appendingPathComponent("HotPatchTests-\(UUID().uuidString)", isDirectory: true)
++        let engine = HotPatchEngine(
++            storageDirectory: dir,
++            publicKeyBase64: key.publicKey.rawRepresentation.base64EncodedString(),
++            fetcher: { _ in throw URLError(.notConnectedToInternet) },
++            now: { [now] in now })
++        return (engine, dir)
++    }
++
++    private func signed(_ patch: HotPatch, key: Curve25519.Signing.PrivateKey) throws -> (Data, Data) {
++        let encoder = JSONEncoder()
++        encoder.outputFormatting = [.sortedKeys]
++        let data = try encoder.encode(patch)
++        return (data, try key.signature(for: data))
++    }
++
++    @Test
++    func schemaDecodesInitialPatchShape() throws {
++        let json = """
++        {
++          "schemaVersion": 1,
++          "version": 1,
++          "issuedAt": "2026-12-29T00:00:00Z",
++          "expiresAt": "2027-03-29T00:00:00Z",
++          "grandSlamHeaders": {"X-Apple-Client-App-Name": "SideStore"},
++          "serialFallback": "C02000000000",
++          "cpd": {"svct": "iCloud", "bootstrap": true, "n": 3},
++          "anisetteServers": ["https://mac-ani.jkcoxson.com"],
++          "errorRules": [{"errorCode": -29004, "action": "retry", "serialOverride": "C02000000000"}],
++          "flags": {"perRequestSession": true}
++        }
++        """
++        let patch = try JSONDecoder().decode(HotPatch.self, from: Data(json.utf8))
++        #expect(patch.version == 1)
++        #expect(patch.cpd?["svct"] == .string("iCloud"))
++        #expect(patch.cpd?["bootstrap"] == .bool(true))
++        #expect(patch.cpd?["n"] == .int(3))
++        #expect(patch.validationProblems(now: now).isEmpty)
++    }
++
++    @Test
++    func validSignatureAcceptedBadSignatureRejected() throws {
++        let key = Curve25519.Signing.PrivateKey()
++        let (engine, dir) = try makeEngine(key: key)
++        defer { try? FileManager.default.removeItem(at: dir) }
++
++        let (data, signature) = try signed(makePatch(), key: key)
++        #expect(engine.accept(patchData: data, signature: signature))
++        #expect(engine.activeVersion == 1)
++
++        // Tampered content with the original signature.
++        var tampered = data
++        tampered[tampered.count - 2] ^= 0x01
++        #expect(!engine.accept(patchData: tampered, signature: signature))
++
++        // Correctly formed patch signed by a different key (repo
++        // compromise without the private key).
++        let attacker = Curve25519.Signing.PrivateKey()
++        let (data2, sig2) = try signed(makePatch(version: 2), key: attacker)
++        #expect(!engine.accept(patchData: data2, signature: sig2))
++        #expect(engine.activeVersion == 1)
++    }
++
++    @Test
++    func downgradeAndReplayRejected() throws {
++        let key = Curve25519.Signing.PrivateKey()
++        let (engine, dir) = try makeEngine(key: key)
++        defer { try? FileManager.default.removeItem(at: dir) }
++
++        let (v2, sig2) = try signed(makePatch(version: 2), key: key)
++        #expect(engine.accept(patchData: v2, signature: sig2))
++
++        // Replay of the older signed patch.
++        let (v1, sig1) = try signed(makePatch(version: 1), key: key)
++        #expect(!engine.accept(patchData: v1, signature: sig1))
++
++        // Same version, different content.
++        let (v2b, sig2b) = try signed(makePatch(version: 2, serialFallback: "C02ZZZZZZZZZ"), key: key)
++        #expect(!engine.accept(patchData: v2b, signature: sig2b))
++
++        // Exact re-fetch of the held patch is fine.
++        #expect(engine.accept(patchData: v2, signature: sig2))
++        #expect(engine.activeVersion == 2)
++    }
++
++    @Test
++    func expiredPatchRejectedAndStopsApplying() throws {
++        let key = Curve25519.Signing.PrivateKey()
++        let (engine, dir) = try makeEngine(key: key)
++        defer { try? FileManager.default.removeItem(at: dir) }
++
++        let expired = makePatch(issuedAt: "2026-01-01T00:00:00Z", expiresAt: "2026-04-01T00:00:00Z")
++        let (data, signature) = try signed(expired, key: key)
++        #expect(!engine.accept(patchData: data, signature: signature))
++        #expect(engine.currentPatch() == nil)
++    }
++
++    @Test
++    func forbiddenHeaderAndCRLFRejected() throws {
++        let key = Curve25519.Signing.PrivateKey()
++        let (engine, dir) = try makeEngine(key: key)
++        defer { try? FileManager.default.removeItem(at: dir) }
++
++        for headers in [
++            ["Authorization": "Bearer x"],
++            ["Cookie": "a=b"],
++            ["Host": "evil.example"],
++            ["X-Apple-Identity-Token": "forged"],
++            ["X-Apple-I-MD": "forged-otp"],
++            ["X-Custom-Header": "not-allowlisted"],
++            ["X-Apple-Client-App-Name": "SideStore\r\nInjected: 1"],
++            ["X-Apple-Client-App-Name": "SideStore\nInjected: 1"],
++        ] {
++            let (data, signature) = try signed(makePatch(headers: headers), key: key)
++            #expect(!engine.accept(patchData: data, signature: signature),
++                    "headers should be rejected: \(headers)")
++        }
++        #expect(engine.currentPatch() == nil)
++    }
++
++    @Test
++    func oversizePatchRejected() throws {
++        let key = Curve25519.Signing.PrivateKey()
++        let (engine, dir) = try makeEngine(key: key)
++        defer { try? FileManager.default.removeItem(at: dir) }
++
++        var patch = makePatch()
++        patch.comment = String(repeating: "x", count: HotPatch.maxPatchBytes)
++        let (data, signature) = try signed(patch, key: key)
++        #expect(data.count > HotPatch.maxPatchBytes)
++        #expect(!engine.accept(patchData: data, signature: signature))
++    }
++
++    @Test
++    func nonHTTPSAnisetteServerRejected() throws {
++        var patch = makePatch()
++        patch.anisetteServers = ["http://ani.example.com"]
++        #expect(!patch.validationProblems(now: now).isEmpty)
++        patch.anisetteServers = ["https://user:pass@ani.example.com"]
++        #expect(!patch.validationProblems(now: now).isEmpty)
++    }
++
++    @Test
++    func protectedCpdKeysRejected() throws {
++        var patch = makePatch()
++        patch.cpd = ["X-Apple-I-MD": .string("forged")]
++        #expect(!patch.validationProblems(now: now).isEmpty)
++    }
++
++    @Test
++    func headerRulesApplyToAuthenticationRequest() throws {
++        let key = Curve25519.Signing.PrivateKey()
++        let (engine, dir) = try makeEngine(key: key)
++        defer { try? FileManager.default.removeItem(at: dir) }
++
++        var patch = makePatch(headers: [
++            "X-Apple-Client-App-Name": "PatchedName",
++            "X-Apple-New-Requirement": "yes",
++        ])
++        patch.serialOverride = "C02OVERRIDE1"
++        let (data, signature) = try signed(patch, key: key)
++        #expect(engine.accept(patchData: data, signature: signature))
++
++        let anisette = AnisetteData(
++            machineID: "test-mid", oneTimePassword: "test-otp", localUserID: "0",
++            routingInfo: "17106176", deviceID: "00000000-0000-0000-0000-000000000000",
++            serialNumber: "C02REAL12345",
++            clientInfo: "<MacBookPro18,3> <macOS;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
++            userAgent: "AuthKit/1", clientTime: "2026-12-29T00:00:00Z",
++            locale: "en_US", timeZone: "UTC")
++        let portal = DeveloperPortal(hotPatchEngine: engine)
++        let request = try portal.makeAuthenticationRequest(
++            parameters: ["o": "init", "u": "user@example.com"], anisetteData: anisette)
++        #expect(request.url == Constants.URLs.grandSlamAuth)
++        #expect(request.value(forHTTPHeaderField: "X-Apple-Client-App-Name") == "PatchedName")
++        #expect(request.value(forHTTPHeaderField: "X-Apple-New-Requirement") == "yes")
++        #expect(request.value(forHTTPHeaderField: "X-Apple-I-SRL-NO") == "C02OVERRIDE1")
++        #expect(request.value(forHTTPHeaderField: "X-MMe-Client-Info")?.contains("<Mac OS X;") == true)
++    }
++
++    @Test
++    func failOpenWhenFetchFails() async throws {
++        let key = Curve25519.Signing.PrivateKey()
++        let (engine, dir) = try makeEngine(key: key)
++        defer { try? FileManager.default.removeItem(at: dir) }
++
++        // Fetcher throws (offline): refresh must not throw and must
++        // leave defaults in place.
++        await engine.refreshIfNeeded(force: true)
++        #expect(engine.currentPatch() == nil)
++    }
++
++    @Test
++    func rollbackToLastKnownGoodOnEnvironmentFailure() throws {
++        let key = Curve25519.Signing.PrivateKey()
++        let (engine, dir) = try makeEngine(key: key)
++        defer { try? FileManager.default.removeItem(at: dir) }
++
++        let (v1, sig1) = try signed(makePatch(version: 1), key: key)
++        #expect(engine.accept(patchData: v1, signature: sig1))
++        engine.noteGateSuccess()
++
++        let (v2, sig2) = try signed(makePatch(version: 2, serialFallback: "C02ZZZZZZZZZ"), key: key)
++        #expect(engine.accept(patchData: v2, signature: sig2))
++        #expect(engine.activeVersion == 2)
++
++        engine.noteEnvironmentFailure()
++        #expect(engine.activeVersion == 1)
++
++        // The failed version is not re-applied; a newer one is.
++        #expect(engine.accept(patchData: v2, signature: sig2) == false)
++        let (v3, sig3) = try signed(makePatch(version: 3), key: key)
++        #expect(engine.accept(patchData: v3, signature: sig3))
++        #expect(engine.activeVersion == 3)
++    }
++
++    @Test
++    func cachedPatchReloadsAndReverifies() throws {
++        let key = Curve25519.Signing.PrivateKey()
++        let (engine, dir) = try makeEngine(key: key)
++        defer { try? FileManager.default.removeItem(at: dir) }
++
++        let (data, signature) = try signed(makePatch(), key: key)
++        #expect(engine.accept(patchData: data, signature: signature))
++
++        // New engine over the same container (app relaunch).
++        let reloaded = HotPatchEngine(
++            storageDirectory: dir,
++            publicKeyBase64: key.publicKey.rawRepresentation.base64EncodedString(),
++            fetcher: { _ in throw URLError(.notConnectedToInternet) },
++            now: { [now] in now })
++        #expect(reloaded.activeVersion == 1)
++
++        // Tamper with the cached file: signature check on load must
++        // drop it rather than apply it.
++        let cachedURL = dir.appendingPathComponent("current.json")
++        var cached = try Data(contentsOf: cachedURL)
++        cached[cached.count - 2] ^= 0x01
++        try cached.write(to: cachedURL)
++        let tampered = HotPatchEngine(
++            storageDirectory: dir,
++            publicKeyBase64: key.publicKey.rawRepresentation.base64EncodedString(),
++            fetcher: { _ in throw URLError(.notConnectedToInternet) },
++            now: { [now] in now })
++        #expect(tampered.currentPatch() == nil)
++    }
++
++    @Test
++    func mergedServersPutsPatchFirstAndDedupes() {
++        let caller = [URL(string: "https://ani.sidestore.io")!,
++                      URL(string: "https://mac-ani.jkcoxson.com")!]
++        let merged = HotPatch.mergedServers(caller: caller, patch: makePatch())
++        #expect(merged.map(\.absoluteString) == [
++            "https://mac-ani.jkcoxson.com",
++            "https://ani.sidestore.io",
++        ])
++        #expect(HotPatch.mergedServers(caller: caller, patch: nil) == caller)
++    }
++
++    @Test
++    func cpdRulesApplyWithoutTouchingIdentityKeys() {
++        var patch = makePatch()
++        patch.cpd = ["svct": .string("iCloud"), "newkey": .bool(true)]
++        patch.removeCpdKeys = ["bootstrap"]
++        var cpd: [String: any Sendable] = [
++            "bootstrap": true,
++            "X-Apple-I-MD": "otp-value",
++            "svct": "old",
++        ]
++        patch.applyCpd(to: &cpd)
++        #expect(cpd["bootstrap"] == nil)
++        #expect(cpd["X-Apple-I-MD"] as? String == "otp-value")
++        #expect(cpd["svct"] as? String == "iCloud")
++        #expect(cpd["newkey"] as? Bool == true)
++    }
++}
