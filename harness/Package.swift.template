@@ -1,0 +1,23 @@
+// swift-tools-version: 6.0
+// Template: macos-check.yml substitutes __SIDESIGN_PATH__ with the
+// absolute path of the patched upstream SideSign checkout, then
+// builds this package. Kept out of the repo as a real Package.swift
+// so nothing tries to resolve the placeholder path locally.
+import PackageDescription
+
+let package = Package(
+    name: "CompatProbe",
+    platforms: [.macOS(.v12)],
+    dependencies: [
+        .package(path: "__SIDESIGN_PATH__")
+    ],
+    targets: [
+        .executableTarget(
+            name: "CompatProbe",
+            dependencies: [
+                .product(name: "SideSign", package: "SideSign")
+            ]
+        )
+    ],
+    swiftLanguageModes: [.v6]
+)
