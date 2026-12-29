@@ -10,7 +10,7 @@ exactly the way patched SideSign does:
   2. GrandSlam: ONE o=init request to gsa.apple.com with a clearly
      nonexistent identifier and a real-format SRP A value. No real
      credentials, no password, no complete/apptokens step. At most
-     2 GrandSlam requests per run; fresh connection each time.
+     3 GrandSlam requests per run (identity variants, only on -20970); fresh connection each time.
   3. Developer services: no meaningful unauthenticated signal exists
      (every .action endpoint needs a session token; an unauthenticated
      hit only proves the host resolves). Documented, not probed, to
@@ -102,9 +102,29 @@ def fetch_anisette_headers(nodes):
     return None, None, REQUIRED_FIELDS
 
 
-def grandslam_init(headers, with_app_identity=True):
-    """One o=init request, fresh connection, exactly as patched
-    SideSign makeAuthenticationRequest + authenticate() init step."""
+# App-identity variants, tried in order on -20970 (max 3 requests).
+# "patched" mirrors the patched SideSign exactly (SideStore headers +
+# capp in cpd + X-Apple-App-Info). "xcode" is the SideSign PR #13 /
+# isideload set. "none" is the pre-2026-12-25 baseline, to confirm
+# the gate still distinguishes. Daily-check #2 showed header-only
+# SideStore naming (no capp, no App-Info) still draws -20970 with a
+# shared v1 anisette identity, so capp/App-Info are now included.
+VARIANTS = {
+    "patched": {"app_name": "SideStore",
+                "bundle_id": "com.SideStore.SideStore",
+                "capp": "SideStore", "app_info": True},
+    "xcode": {"app_name": "Xcode", "bundle_id": "com.apple.dt.Xcode",
+              "capp": "Xcode", "app_info": True,
+              "xcode_version": "26.6 (17F113)"},
+    "none": {},
+}
+
+
+def grandslam_init(headers, variant="patched"):
+    """One o=init request, fresh connection. Returns
+    (status, body, sent) where sent describes exactly what was sent
+    with identity values redacted, for Actions-run diagnostics."""
+    v = VARIANTS[variant]
     serial = (headers.get("X-Apple-I-SRL-NO") or "").strip()
     if serial in ("", "0"):
         serial = FALLBACK_SERIAL
@@ -123,6 +143,8 @@ def grandslam_init(headers, with_app_identity=True):
         "X-Apple-I-Client-Time": headers.get("X-Apple-I-Client-Time", ""),
         "X-Apple-I-TimeZone": headers.get("X-Apple-I-TimeZone", ""),
     }
+    if v.get("capp"):
+        cpd["capp"] = v["capp"]
     params = {"Header": {"Version": "1.0.1"},
               "Request": {"A2k": _srp_a(), "cpd": cpd,
                           "ps": ["s2k", "s2k_fo"], "o": "init",
@@ -136,21 +158,39 @@ def grandslam_init(headers, with_app_identity=True):
         "User-Agent": "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)",
         "Connection": "close",
     }
-    if with_app_identity:
-        http_headers["X-Apple-I-Client-Bundle-Id"] = "com.SideStore.SideStore"
-        http_headers["X-Apple-Client-App-Name"] = "SideStore"
+    if v.get("bundle_id"):
+        http_headers["X-Apple-I-Client-Bundle-Id"] = v["bundle_id"]
+    if v.get("app_name"):
+        http_headers["X-Apple-Client-App-Name"] = v["app_name"]
+    if v.get("app_info"):
+        http_headers["X-Apple-App-Info"] = "com.apple.gs.xcode.auth"
+    if v.get("xcode_version"):
+        http_headers["X-Xcode-Version"] = v["xcode_version"]
+    sent = {"variant": variant,
+            "headers": {k: (val if k not in ("X-MMe-Client-Info",)
+                            else val) for k, val in http_headers.items()},
+            "cpd_keys": sorted(cpd.keys()),
+            "cpd_capp": cpd.get("capp"),
+            "cpd_empty_identity_keys": sorted(
+                k for k in ("X-Apple-I-MD", "X-Apple-I-MD-M",
+                            "X-Mme-Device-Id", "X-Apple-I-MD-LU",
+                            "X-Apple-I-MD-RINFO", "X-Apple-I-Client-Time",
+                            "X-Apple-I-TimeZone") if not cpd.get(k)),
+            "serial_source": ("fallback" if serial == FALLBACK_SERIAL
+                              else "anisette"),
+            "client_info_raw": headers.get("X-MMe-Client-Info", "")}
     req = urllib.request.Request(GS_URL, data=body, headers=http_headers,
                                  method="POST")
     try:
         with urllib.request.urlopen(req, timeout=15,
                                     context=_grandslam_ssl_context()) as resp:
-            return resp.status, resp.read(262144)
+            return resp.status, resp.read(262144), sent
     except urllib.error.HTTPError as e:
         if e.code == 429:
             raise
-        return e.code, e.read(262144)
+        return e.code, e.read(262144), sent
     except Exception as e:
-        return None, f"{type(e).__name__}: {e}".encode()
+        return None, f"{type(e).__name__}: {e}".encode(), sent
 
 
 def interpret(status, body):
@@ -205,27 +245,27 @@ def probe(nodes, official_down):
     if "Xcode" in client_info:
         reasons.append("client_info is Xcode identity (blocked class)")
 
-    status, body = grandslam_init(headers, with_app_identity=True)
-    outcome, ec, em, note = interpret(status, body)
+    attempts = []
+    outcome = ec = em = note = status = None
+    for variant in ("patched", "xcode", "none"):
+        status, body, sent = grandslam_init(headers, variant=variant)
+        outcome, ec, em, note = interpret(status, body)
+        attempts.append({"variant": variant, "http_status": status,
+                         "ec": ec, "em": em, "note": note,
+                         "outcome": outcome, "sent": sent})
+        if outcome != "env_reject" or ec != -20970:
+            break
     result["grandslam"] = {"http_status": status, "ec": ec, "em": em,
-                           "note": note, "outcome": outcome, "requests": 1}
+                           "note": note, "outcome": outcome,
+                           "requests": len(attempts),
+                           "attempts": attempts}
     if outcome == "inconclusive":
-        # TLS/network failure: gate compatibility unknown. Degraded,
-        # not broken, and no confirmation probe (it would hit the
-        # same transport problem).
         reasons.append(f"GrandSlam probe inconclusive: {note}")
         return "degraded", reasons, result
     if outcome == "env_reject":
-        reasons.append(f"GrandSlam gate: {note} (ec={ec}, em={em!r})")
-        # One confirmation probe without app-identity headers, only to
-        # distinguish header-gate behaviour. Total stays <=2/day.
-        if ec == -20970:
-            s2, b2 = grandslam_init(headers, with_app_identity=False)
-            outcome2, ec2, em2, note2 = interpret(s2, b2)
-            result["grandslam"]["without_app_identity"] = {
-                "http_status": s2, "ec": ec2, "em": em2, "note": note2,
-                "outcome": outcome2}
-            result["grandslam"]["requests"] = 2
+        tried = ", ".join(f"{a['variant']}->{a['ec']}" for a in attempts)
+        reasons.append(f"GrandSlam gate: {note} (ec={ec}, em={em!r}; "
+                       f"variants tried: {tried})")
         return "broken", reasons, result
 
     if official_down:
