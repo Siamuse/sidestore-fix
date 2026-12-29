@@ -213,7 +213,12 @@ def main():
         r.startswith(("all official", "no healthy", "error ", "auth error",
                       "anisette server list")) for r in reasons)
 
-    new_state = {
+    # Carry over keys owned by other workflows (upstream-update owns
+    # base_tag/base_commit/sidesign_commit/patch_pieces/
+    # last_upstream_update; macos-check owns macos). Rebuilding the
+    # dict from scratch here used to silently drop them.
+    new_state = dict(state)
+    new_state.update({
         "base_tag": state.get("base_tag"),
         "last_seen_stable_tag": tag or prev_seen,
         "patch_status": state.get("patch_status", "applied"),
@@ -229,7 +234,7 @@ def main():
         "compat": {"verdict": verdict, "reasons": compat_reasons,
                    "result": compat_result},
         "alert_reasons": reasons,
-    }
+    })
 
     lines = [f"# Daily check {now}", "",
              f"- Latest stable SideStore: `{tag}` ({tag_info})",
