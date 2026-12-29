@@ -14,7 +14,7 @@ on:
 permissions:
   contents: write # commit state.json / daily-report.md back
   issues: write # alert issue
-  actions: write # dispatch build-ipa.yml
+  actions: write # dispatch upstream-update.yml
 
 concurrency:
   group: daily-check
@@ -55,10 +55,11 @@ jobs:
         run: |
           # workflow_dispatch via GITHUB_TOKEN is allowed (documented
           # exception to the no-trigger rule for token pushes).
-          # Build against the new stable tag; if the patch no longer
-          # applies, the build fails loudly and the alert issue below
-          # tells the agent to rebase/drop merged patch parts.
-          gh workflow run build-ipa.yml \
+          # upstream-update rebases the patch pieces onto the new
+          # stable (dropping hunks upstream merged), tests, builds,
+          # promotes state.json, or files a conflict issue with the
+          # exact failing hunks for the agent.
+          gh workflow run upstream-update.yml \
             -f upstream_ref="${{ steps.probe.outputs.new_tag }}"
 
       - name: Close alert issue on recovery
