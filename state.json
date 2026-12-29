@@ -2,7 +2,7 @@
   "base_tag": null,
   "last_seen_stable_tag": "0.7.0-alpha",
   "patch_status": "applied",
-  "last_check": "2026-12-29T10:56:45+00:00",
+  "last_check": "2026-12-29T11:11:10+00:00",
   "anisette": {
     "official_down": true,
     "healthy_nodes": [
@@ -159,10 +159,10 @@
         "name": "iDH Server",
         "address": "https://ani.idevicehacked.com",
         "official": false,
-        "root_status": 502,
-        "root_kind": "json",
-        "client_info_status": 502,
-        "client_info": null,
+        "root_status": 500,
+        "root_kind": "other",
+        "client_info_status": 200,
+        "client_info": "<MacBookPro13,2> <macOS;13.1;22C65> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
         "client_info_format_ok": false,
         "healthy": false
       },
@@ -272,24 +272,31 @@
     "verdict": "broken",
     "reasons": [
       "client_info needs <Mac OS X; normalization (patched code does this)",
-      "GrandSlam gate: network error reaching gsa.apple.com (URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1081)>) (ec=None, em=None)"
+      "GrandSlam gate: environment rejection: client app identity rejected (ec=-20970, em='Your account information was entered incorrectly.')"
     ],
     "result": {
       "anisette_node": "jkcoxson",
       "missing_fields": [],
       "grandslam": {
-        "http_status": null,
-        "ec": null,
-        "em": null,
-        "note": "network error reaching gsa.apple.com (URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1081)>)",
-        "requests": 1
+        "http_status": 200,
+        "ec": -20970,
+        "em": "Your account information was entered incorrectly.",
+        "note": "environment rejection: client app identity rejected",
+        "outcome": "env_reject",
+        "requests": 2,
+        "without_app_identity": {
+          "http_status": 200,
+          "ec": -20970,
+          "em": "Your account information was entered incorrectly.",
+          "note": "environment rejection: client app identity rejected",
+          "outcome": "env_reject"
+        }
       },
       "developer_services": "not probed: no unauthenticated signal"
     }
   },
   "alert_reasons": [
-    "first stable tag recorded: 0.7.0-alpha (no build triggered)",
     "all official anisette nodes down/non-JSON ([('SideStore', 502, 'empty'), ('SideStore (.app)', 502, 'empty'), ('SideStore (.zip)', 502, 'empty'), ('SideStore (.xyz)', 502, 'empty'), ('SideStore (New)', 502, 'empty'), ('SideStore (Windows ADI)', 502, 'empty')])",
-    "compat verdict broken: client_info needs <Mac OS X; normalization (patched code does this); GrandSlam gate: network error reaching gsa.apple.com (URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate in certificate chain (_ssl.c:1081)>) (ec=None, em=None)"
+    "compat verdict broken: client_info needs <Mac OS X; normalization (patched code does this); GrandSlam gate: environment rejection: client app identity rejected (ec=-20970, em='Your account information was entered incorrectly.')"
   ]
 }
