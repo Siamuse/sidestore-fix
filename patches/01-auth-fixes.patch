@@ -1,0 +1,546 @@
+diff --git a/Sources/Constants.swift b/Sources/Constants.swift
+index 53d3070..9b22331 100644
+--- a/Sources/Constants.swift
++++ b/Sources/Constants.swift
+@@ -16,6 +16,11 @@ public enum Constants {
+         public static let headerVersion  = "1.0.1"
+         public static let authApp        = "com.apple.gs.xcode.auth"
+         public static let userAgent      = "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)"
++        public static let clientBundleID = "com.SideStore.SideStore"
++        public static let clientAppName  = "SideStore"
++        // Used when the anisette identity carries no serial (empty or "0"):
++        // since 2026-12-25 GrandSlam rejects such identities with -29004.
++        public static let fallbackSerialNumber = "C02000000000"
+     }
+ 
+     // https://idmsa.apple.com/appleauth/auth/devices
+diff --git a/Sources/SideSignHeaders.swift b/Sources/SideSignHeaders.swift
+index e4ae152..c1dea81 100644
+--- a/Sources/SideSignHeaders.swift
++++ b/Sources/SideSignHeaders.swift
+@@ -28,17 +28,37 @@ public struct SideSignHeaders: Codable, Sendable, Equatable {
+         public var headerVersion: String
+         public var authApp: String
+         public var userAgent: String
++        public var clientBundleID: String
++        public var clientAppName: String
+ 
+         public init(
+             service: String = Constants.GrandSlam.service,
+             headerVersion: String = Constants.GrandSlam.headerVersion,
+             authApp: String = Constants.GrandSlam.authApp,
+-            userAgent: String = Constants.GrandSlam.userAgent
++            userAgent: String = Constants.GrandSlam.userAgent,
++            clientBundleID: String = Constants.GrandSlam.clientBundleID,
++            clientAppName: String = Constants.GrandSlam.clientAppName
+         ) {
+             self.service = service
+             self.headerVersion = headerVersion
+             self.authApp = authApp
+             self.userAgent = userAgent
++            self.clientBundleID = clientBundleID
++            self.clientAppName = clientAppName
++        }
++
++        private enum CodingKeys: String, CodingKey {
++            case service, headerVersion, authApp, userAgent, clientBundleID, clientAppName
++        }
++
++        public init(from decoder: Decoder) throws {
++            let container = try decoder.container(keyedBy: CodingKeys.self)
++            self.service = try container.decodeIfPresent(String.self, forKey: .service) ?? Constants.GrandSlam.service
++            self.headerVersion = try container.decodeIfPresent(String.self, forKey: .headerVersion) ?? Constants.GrandSlam.headerVersion
++            self.authApp = try container.decodeIfPresent(String.self, forKey: .authApp) ?? Constants.GrandSlam.authApp
++            self.userAgent = try container.decodeIfPresent(String.self, forKey: .userAgent) ?? Constants.GrandSlam.userAgent
++            self.clientBundleID = try container.decodeIfPresent(String.self, forKey: .clientBundleID) ?? Constants.GrandSlam.clientBundleID
++            self.clientAppName = try container.decodeIfPresent(String.self, forKey: .clientAppName) ?? Constants.GrandSlam.clientAppName
+         }
+     }
+ 
+diff --git a/Sources/DeveloperPortal/DeveloperPortalAPI.swift b/Sources/DeveloperPortal/DeveloperPortalAPI.swift
+index dfea7cc..77a1804 100644
+--- a/Sources/DeveloperPortal/DeveloperPortalAPI.swift
++++ b/Sources/DeveloperPortal/DeveloperPortalAPI.swift
+@@ -255,9 +255,16 @@ public final class DeveloperPortal: DeveloperPortalAPI, Sendable {
+ 
+     let session: URLSession
+ 
+-    public init(session: URLSession = .shared, customHeaders: SideSignHeaders = SideSignHeaders()) {
++    /// Signed declarative hot patches fetched from GitHub at login
++    /// time (see HotPatch.swift). Defaults to the shared engine;
++    /// injectable for tests. Never exposes credentials to rules.
++    let hotPatchEngine: HotPatchEngine
++
++    public init(session: URLSession = .shared, customHeaders: SideSignHeaders = SideSignHeaders(),
++                hotPatchEngine: HotPatchEngine = .shared) {
+         self.session = session
+         self.cachedCustomHeaders = customHeaders
++        self.hotPatchEngine = hotPatchEngine
+     }
+ 
+     func formatDate(_ date: Date) -> String {
+diff --git a/Sources/DeveloperPortal/Authentication.swift b/Sources/DeveloperPortal/Authentication.swift
+index 0b8e0f2..0839591 100644
+--- a/Sources/DeveloperPortal/Authentication.swift
++++ b/Sources/DeveloperPortal/Authentication.swift
+@@ -27,7 +27,12 @@ public extension DeveloperPortal {
+         debugLog("[SideSign] Starting authenticate...")
+         verboseLog("[SideSign] Authenticating Apple ID: \(sanitizedAppleID)")
+ 
+-        let clientDictionary: [String: any Sendable] = [
++        // Pick up any signed hot patch before building requests.
++        // Time-bounded and fail-open: GitHub being unreachable never
++        // blocks login, it just keeps the previous patch/defaults.
++        await hotPatchEngine.refreshIfNeeded()
++
++        var clientDictionary: [String: any Sendable] = [
+             "bootstrap": true,
+             "icscrec": true,
+             "pbe": false,
+@@ -40,10 +45,13 @@ public extension DeveloperPortal {
+             "X-Mme-Device-Id": anisetteData.deviceID,
+             "X-Apple-I-MD-LU": anisetteData.localUserID,
+             "X-Apple-I-MD-RINFO": anisetteData.routingInfo,
+-            "X-Apple-I-SRL-NO": anisetteData.serialNumber,
++            "X-Apple-I-SRL-NO": Self.resolvedSerialNumber(from: anisetteData, patch: hotPatchEngine.currentPatch()),
+             "X-Apple-I-Client-Time": anisetteData.clientTime,
+             "X-Apple-I-TimeZone": anisetteData.timeZone
+         ]
++        // Hot-patch cpd rules (identity keys are denylisted in
++        // validation and again in applyCpd).
++        hotPatchEngine.currentPatch()?.applyCpd(to: &clientDictionary)
+ 
+         guard let srpClient = SRPClient(),
+               let publicKey = srpClient.startAuthentication()
+@@ -302,9 +310,42 @@ public extension DeveloperPortal {
+         return AuthSession(account: account, session: session)
+     }
+ 
+-    func sendAuthenticationRequest(parameters requestParameters: [String: any Sendable], anisetteData: AnisetteData) async throws -> [String: any Sendable] {
++    /// Serial to present to GrandSlam. Anisette identities provisioned
++    /// without one report "" or "0", which Apple rejects with -29004
++    /// (environment mismatch) since 2026-12-25; substitute the fallback.
++    static func resolvedSerialNumber(from anisetteData: AnisetteData) -> String {
++        resolvedSerialNumber(from: anisetteData, patch: HotPatchEngine.shared.currentPatch())
++    }
++
++    static func resolvedSerialNumber(from anisetteData: AnisetteData, patch: HotPatch?) -> String {
++        if let patch {
++            return patch.resolvedSerial(current: anisetteData.serialNumber,
++                                        builtInFallback: Constants.GrandSlam.fallbackSerialNumber)
++        }
++        let trimmed = anisetteData.serialNumber.trimmingCharacters(in: .whitespacesAndNewlines)
++        return (trimmed.isEmpty || trimmed == "0") ? Constants.GrandSlam.fallbackSerialNumber : trimmed
++    }
++
++    /// Native AuthKit reports "<Mac OS X;...>" in X-MMe-Client-Info.
++    /// The GrandSlam edge drops requests saying "<macOS;...>" with
++    /// HTTP 503, so normalize identities that report the latter.
++    /// Hot-patch replacement rules run after the built-in rule.
++    static func normalizedClientInfo(_ clientInfo: String) -> String {
++        normalizedClientInfo(clientInfo, patch: HotPatchEngine.shared.currentPatch())
++    }
++
++    static func normalizedClientInfo(_ clientInfo: String, patch: HotPatch?) -> String {
++        let normalized = clientInfo.replacingOccurrences(of: "<macOS;", with: "<Mac OS X;")
++        return patch?.transformedClientInfo(normalized) ?? normalized
++    }
++
++    func makeAuthenticationRequest(parameters requestParameters: [String: any Sendable], anisetteData: AnisetteData,
++                                   retryRule: HotPatch.ErrorRule? = nil) throws -> URLRequest {
++        // Endpoint is compile-time constant: hot patches can never
++        // redirect authentication (and the password) elsewhere.
+         let requestURL = Constants.URLs.grandSlamAuth
+         let h = customHeaders
++        let patch = hotPatchEngine.currentPatch()
+ 
+         let parameters: [String: any Sendable] = [
+             "Header": ["Version": h.grandSlam.headerVersion],
+@@ -317,14 +358,99 @@ public extension DeveloperPortal {
+         request.httpMethod = "POST"
+         request.httpBody = plistData
+ 
+-        let headers: [String: String] = [
++        var headers: [String: String] = [
+             "Content-Type": "text/x-xml-plist",
+-            "X-MMe-Client-Info": anisetteData.clientInfo,
++            "X-MMe-Client-Info": Self.normalizedClientInfo(anisetteData.clientInfo, patch: patch),
++            // GrandSlam screens the anisette identity on this header too;
++            // identities without a serial are rejected with -29004.
++            "X-Apple-I-SRL-NO": Self.resolvedSerialNumber(from: anisetteData, patch: patch),
+             "Accept": "*/*",
+             "User-Agent": h.grandSlam.userAgent,
+             "Connection": "close"
+         ]
++        if !h.grandSlam.clientBundleID.isEmpty {
++            headers["X-Apple-I-Client-Bundle-Id"] = h.grandSlam.clientBundleID
++        }
++        if !h.grandSlam.clientAppName.isEmpty {
++            headers["X-Apple-Client-App-Name"] = h.grandSlam.clientAppName
++        }
++        // Signed hot-patch header rules (allowlist-validated at
++        // accept time; cannot set Authorization/Cookie/Host/...).
++        patch?.applyHeaders(to: &headers)
++        // Error-rule retry overrides win over the base patch rules.
++        if let retryRule {
++            if let ruleHeaders = retryRule.headers {
++                for (name, value) in ruleHeaders {
++                    headers[name] = value
++                }
++            }
++            if let serial = retryRule.serialOverride {
++                headers["X-Apple-I-SRL-NO"] = serial
++            }
++        }
+         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
++        return request
++    }
++
++    /// GrandSlam error codes meaning the environment/identity was
++    /// rejected (not the account). A hot patch active during one of
++    /// these is rolled back to last-known-good.
++    static let environmentRejectionCodes: Set<Int> = [-20970, -29004, -45061, -45063]
++
++    private struct GrandSlamStepError: Error {
++        let code: Int
++        let message: String?
++    }
++
++    func sendAuthenticationRequest(parameters requestParameters: [String: any Sendable], anisetteData: AnisetteData) async throws -> [String: any Sendable] {
++        do {
++            let dictionary = try await sendAuthenticationRequestOnce(parameters: requestParameters, anisetteData: anisetteData, retryRule: nil)
++            hotPatchEngine.noteGateSuccess()
++            return dictionary
++        } catch let stepError as GrandSlamStepError {
++            // Hot-patch error rules: one retry of the init step with
++            // rule headers/serial (e.g. "-29004 -> present serial X").
++            // Restricted to init: replaying complete/apptokens could
++            // disturb the SRP exchange.
++            let operation = requestParameters["o"] as? String
++            if operation == "init",
++               let rule = hotPatchEngine.currentPatch()?.errorRule(for: stepError.code) {
++                debugLog("[SideSign] GrandSlam init failed with \(stepError.code); retrying once per hot-patch error rule")
++                do {
++                    let dictionary = try await sendAuthenticationRequestOnce(parameters: requestParameters, anisetteData: anisetteData, retryRule: rule)
++                    hotPatchEngine.noteGateSuccess()
++                    return dictionary
++                } catch let retryError as GrandSlamStepError {
++                    if Self.environmentRejectionCodes.contains(retryError.code) {
++                        hotPatchEngine.noteEnvironmentFailure()
++                    }
++                    throw Self.mapGrandSlamStepError(retryError)
++                }
++            }
++            if Self.environmentRejectionCodes.contains(stepError.code) {
++                hotPatchEngine.noteEnvironmentFailure()
++            }
++            throw Self.mapGrandSlamStepError(stepError)
++        }
++    }
++
++    private static func mapGrandSlamStepError(_ stepError: GrandSlamStepError) -> Error {
++        switch stepError.code {
++        case GrandSlamAuthErrorCodes.incorrectCredentials:
++            return DeveloperPortalError.incorrectCredentials(cause: stepError.message)
++        case GrandSlamAuthErrorCodes.appSpecificPasswordRequired,
++             GrandSlamAuthErrorCodes.appSpecificPasswordRequiredFallback:
++            return DeveloperPortalError.appSpecificPasswordRequired(cause: stepError.message)
++        case GrandSlamAuthErrorCodes.incorrectVerificationCode:
++            return DeveloperPortalError.incorrectVerificationCode(cause: stepError.message)
++        default:
++            return ServerError.underlyingError(code: stepError.code, message: stepError.message ?? "Authentication failed")
++        }
++    }
++
++    private func sendAuthenticationRequestOnce(parameters requestParameters: [String: any Sendable], anisetteData: AnisetteData,
++                                               retryRule: HotPatch.ErrorRule?) async throws -> [String: any Sendable] {
++        let request = try makeAuthenticationRequest(parameters: requestParameters, anisetteData: anisetteData, retryRule: retryRule)
+ 
+         if let allHeaders = request.allHTTPHeaderFields {
+             verboseLog("[SideSign] sendAuthenticationRequest HTTP headers: \(prettyJSONString(from: sanitizeHeadersForLogging(allHeaders)))")
+@@ -332,7 +458,7 @@ public extension DeveloperPortal {
+ 
+         let (data, response): (Data, URLResponse)
+         do {
+-            (data, response) = try await session.data(for: request)
++            (data, response) = try await performGrandSlamRequest(request)
+         } catch {
+             debugLog("[SideSign] sendAuthenticationRequest network error: \(error)")
+             throw error
+@@ -341,6 +467,19 @@ public extension DeveloperPortal {
+         let httpResponse = response as? HTTPURLResponse
+         let statusCode = httpResponse?.statusCode ?? 0
+ 
++        // Apple's edge in front of gsa.apple.com answers excess requests
++        // on a pooled connection with an HTML 503 page. Surface that as a
++        // server error instead of feeding HTML to the plist parser, which
++        // used to reach the UI as a bare NSCocoaErrorDomain 3840.
++        if statusCode >= 500 {
++            let rawStr = String(data: data, encoding: .utf8) ?? data.hexEncodedString()
++            debugLog("[SideSign] Auth endpoint returned HTTP \(statusCode): \(rawStr)")
++            throw ServerError.badServerResponse(
++                reason: "GrandSlam auth endpoint returned HTTP \(statusCode)",
++                jsonPayload: String(rawStr.prefix(500))
++            )
++        }
++
+         guard !data.isEmpty else {
+             debugLog("[SideSign] Auth endpoint returned 0 bytes (HTTP \(statusCode))")
+             throw ServerError.badServerResponse(reason: "Auth endpoint returned empty response (0 bytes)", jsonPayload: "0 bytes")
+@@ -348,8 +487,11 @@ public extension DeveloperPortal {
+ 
+         guard let responseDictionary = parsePlistOrJSON(data) else {
+             let rawStr = String(data: data, encoding: .utf8) ?? data.hexEncodedString()
+-            debugLog("[SideSign] Auth endpoint returned invalid response format: \(rawStr)")
+-            throw ServerError.invalidResponseFormat(rawPayload: rawStr)
++            debugLog("[SideSign] Auth endpoint returned invalid response format (HTTP \(statusCode)): \(rawStr)")
++            throw ServerError.badServerResponse(
++                reason: "GrandSlam auth endpoint returned an unparseable response (HTTP \(statusCode))",
++                jsonPayload: String(rawStr.prefix(500))
++            )
+         }
+ 
+         let dictionary = (responseDictionary["Response"] as? [String: any Sendable]) ?? responseDictionary
+@@ -363,22 +505,36 @@ public extension DeveloperPortal {
+         if errorCode != 0 {
+             let errorDesc = status["em"] as? String
+             debugLog("[SideSign] Auth endpoint returned error code \(errorCode): \(errorDesc ?? "No error message")")
+-            switch errorCode {
+-            case GrandSlamAuthErrorCodes.incorrectCredentials:
+-                throw DeveloperPortalError.incorrectCredentials(cause: errorDesc)
+-            case GrandSlamAuthErrorCodes.appSpecificPasswordRequired,
+-                 GrandSlamAuthErrorCodes.appSpecificPasswordRequiredFallback:
+-                throw DeveloperPortalError.appSpecificPasswordRequired(cause: errorDesc)
+-            case GrandSlamAuthErrorCodes.incorrectVerificationCode:
+-                throw DeveloperPortalError.incorrectVerificationCode(cause: errorDesc)
+-            default:
+-                throw ServerError.underlyingError(code: errorCode, message: errorDesc ?? "Authentication failed")
+-            }
++            throw GrandSlamStepError(code: errorCode, message: errorDesc)
+         }
+ 
+         return dictionary
+     }
+ 
++
++    /// One ephemeral session per GrandSlam request.
++    ///
++    /// Apple's edge in front of gsa.apple.com serves at most two requests
++    /// per connection and then returns an HTML 503 (AltSign PR #52).
++    /// Authentication needs init/complete/apptokens (plus 2FA), so reusing
++    /// the pooled `session` lets a later step inherit a spent connection
++    /// and receive HTML where a plist is expected. The "Connection: close"
++    /// header alone does not prevent this: URLSession manages connection
++    /// reuse itself and may ignore the header. A fresh ephemeral session
++    /// per request forces a new connection each time.
++    func performGrandSlamRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
++        // Hot-patch flag; built-in default is per-request sessions.
++        if hotPatchEngine.currentPatch()?.flags?.perRequestSession == false {
++            return try await session.data(for: request)
++        }
++        let configuration = URLSessionConfiguration.ephemeral
++        configuration.httpMaximumConnectionsPerHost = 1
++        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
++        let ephemeralSession = URLSession(configuration: configuration)
++        defer { ephemeralSession.invalidateAndCancel() }
++        return try await ephemeralSession.data(for: request)
++    }
++
+     private struct FetchedAuthToken {
+         let token: String
+         let creationDate: Date
+@@ -675,7 +831,7 @@ public extension DeveloperPortal {
+             verboseLog("[SideSign] sendTrustedDevice2FACodeRequest HTTP headers: \(prettyJSONString(from: sanitizeHeadersForLogging(allHeaders)))")
+         }
+ 
+-        let (data, response) = try await session.data(for: request)
++        let (data, response) = try await performGrandSlamRequest(request)
+         let httpResponse = response as? HTTPURLResponse
+         let statusCode = httpResponse?.safeStatusCode ?? 0
+         try throwIfXMLUIErrorAlert(in: data, statusCode: statusCode, actionName: "sendTrustedDevice2FACodeRequest")
+@@ -717,7 +873,7 @@ public extension DeveloperPortal {
+             verboseLog("[SideSign] sendPhone2FACodeRequest HTTP headers: \(prettyJSONString(from: sanitizeHeadersForLogging(allHeaders)))")
+         }
+ 
+-        let (data, response) = try await session.data(for: request)
++        let (data, response) = try await performGrandSlamRequest(request)
+         let httpResponse = response as? HTTPURLResponse
+         let statusCode = httpResponse?.safeStatusCode ?? 0
+ 
+@@ -805,7 +961,7 @@ public extension DeveloperPortal {
+         }
+ 
+         debugLog("[SideSign] Verifying trusted device security code...")
+-        let (verifyData, verifyResponse) = try await session.data(for: verifyRequest)
++        let (verifyData, verifyResponse) = try await performGrandSlamRequest(verifyRequest)
+         let verifyHttpResponse = verifyResponse as? HTTPURLResponse
+         let verifyStatusCode = verifyHttpResponse?.safeStatusCode ?? 0
+ 
+@@ -829,7 +985,7 @@ public extension DeveloperPortal {
+         }
+ 
+         debugLog("[SideSign] Verifying secondary security code...")
+-        let (verifyData, verifyResponse) = try await session.data(for: verifyRequest)
++        let (verifyData, verifyResponse) = try await performGrandSlamRequest(verifyRequest)
+         let verifyHttpResponse = verifyResponse as? HTTPURLResponse
+         let verifyStatusCode = verifyHttpResponse?.safeStatusCode ?? 0
+ 
+@@ -900,7 +1056,8 @@ public extension DeveloperPortal {
+         var request = URLRequest(url: url)
+         let a = context.anisetteData
+         let h = customHeaders
+-        let headers: [String: String] = [
++        let patch = hotPatchEngine.currentPatch()
++        var headers: [String: String] = [
+             "Accept": "application/x-buddyml",
+             "Accept-Language": "en-us",
+             "Content-Type": "application/x-plist",
+@@ -911,15 +1068,18 @@ public extension DeveloperPortal {
+             "X-Apple-I-MD": a.oneTimePassword,
+             "X-Apple-I-MD-M": a.machineID,
+             "X-Mme-Device-Id": a.deviceID,
+-            "X-MMe-Client-Info": a.clientInfo,
++            "X-MMe-Client-Info": Self.normalizedClientInfo(a.clientInfo, patch: patch),
+             "X-Apple-I-MD-LU": a.localUserID,
+             "X-Apple-I-MD-RINFO": a.routingInfo,
+-            "X-Apple-I-SRL-NO": a.serialNumber,
++            "X-Apple-I-SRL-NO": Self.resolvedSerialNumber(from: a, patch: patch),
+             "X-Apple-I-Client-Time": a.clientTime,
+             "X-Apple-Locale": a.locale,
+             "X-Apple-I-TimeZone": a.timeZone,
+             "Connection": "close"
+         ]
++        // Hot-patch header rules; validation forbids touching
++        // X-Apple-Identity-Token and the anisette identity headers.
++        patch?.applyHeaders(to: &headers)
+         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
+         return request
+     }
+diff --git a/Tests/SideSignTests/GrandSlamHeadersTests.swift b/Tests/SideSignTests/GrandSlamHeadersTests.swift
+new file mode 100644
+index 0000000..737baba
+--- /dev/null
++++ b/Tests/SideSignTests/GrandSlamHeadersTests.swift
+@@ -0,0 +1,110 @@
++import Foundation
++import Testing
++@testable import SideSign
++
++@Suite("GrandSlam App Identity Headers Tests")
++struct GrandSlamHeadersTests {
++    private func sampleAnisetteData() -> AnisetteData {
++        AnisetteData(
++            machineID: "test-mid",
++            oneTimePassword: "test-otp",
++            localUserID: "0",
++            routingInfo: "17106176",
++            deviceID: "00000000-0000-0000-0000-000000000000",
++            serialNumber: "0",
++            clientInfo: "<MacBookPro18,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
++            userAgent: "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.akd/1.0)",
++            clientTime: "2026-12-26T00:00:00Z",
++            locale: "en_US",
++            timeZone: "UTC"
++        )
++    }
++
++    @Test
++    func defaultGrandSlamHeadersIncludeAppIdentity() {
++        let headers = SideSignHeaders()
++        #expect(headers.grandSlam.clientBundleID == "com.SideStore.SideStore")
++        #expect(headers.grandSlam.clientAppName == "SideStore")
++    }
++
++    @Test
++    func legacyGrandSlamJSONDecodesWithAppIdentityDefaults() throws {
++        let legacyJSON = """
++        {
++          "service": "iCloud",
++          "headerVersion": "1.0.1",
++          "authApp": "com.apple.gs.xcode.auth",
++          "userAgent": "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)"
++        }
++        """
++        let decoded = try JSONDecoder().decode(SideSignHeaders.GrandSlam.self, from: Data(legacyJSON.utf8))
++        #expect(decoded.service == "iCloud")
++        #expect(decoded.clientBundleID == Constants.GrandSlam.clientBundleID)
++        #expect(decoded.clientAppName == Constants.GrandSlam.clientAppName)
++    }
++
++    @Test
++    func authenticationRequestIncludesDefaultAppIdentityHeaders() throws {
++        let portal = DeveloperPortal()
++        let request = try portal.makeAuthenticationRequest(
++            parameters: ["o": "init", "u": "user@example.com"],
++            anisetteData: sampleAnisetteData()
++        )
++        #expect(request.url == Constants.URLs.grandSlamAuth)
++        #expect(request.value(forHTTPHeaderField: "X-Apple-I-Client-Bundle-Id") == "com.SideStore.SideStore")
++        #expect(request.value(forHTTPHeaderField: "X-Apple-Client-App-Name") == "SideStore")
++    }
++
++    @Test
++    func authenticationRequestFallsBackSerialAndNormalizesClientInfo() throws {
++        // sampleAnisetteData() reports serial "0": GrandSlam rejects
++        // serial-less identities with -29004, so the fallback is sent.
++        var data = sampleAnisetteData()
++        data.clientInfo = "<MacBookPro18,3> <macOS;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
++        let request = try DeveloperPortal().makeAuthenticationRequest(
++            parameters: ["o": "init", "u": "user@example.com"],
++            anisetteData: data
++        )
++        #expect(request.value(forHTTPHeaderField: "X-Apple-I-SRL-NO") == Constants.GrandSlam.fallbackSerialNumber)
++        #expect(request.value(forHTTPHeaderField: "X-MMe-Client-Info")?.contains("<Mac OS X;") == true)
++        #expect(request.value(forHTTPHeaderField: "X-MMe-Client-Info")?.contains("<macOS;") == false)
++    }
++
++    @Test
++    func authenticationRequestKeepsRealSerialNumber() throws {
++        var data = sampleAnisetteData()
++        data.serialNumber = "C02ABC123456"
++        let request = try DeveloperPortal().makeAuthenticationRequest(
++            parameters: ["o": "init", "u": "user@example.com"],
++            anisetteData: data
++        )
++        #expect(request.value(forHTTPHeaderField: "X-Apple-I-SRL-NO") == "C02ABC123456")
++    }
++
++    @Test
++    func authenticationRequestRespectsCustomAndEmptyAppIdentityHeaders() throws {
++        let customPortal = DeveloperPortal(
++            customHeaders: SideSignHeaders(
++                grandSlam: .init(clientBundleID: "com.example.App", clientAppName: "ExampleApp")
++            )
++        )
++        let customRequest = try customPortal.makeAuthenticationRequest(
++            parameters: ["o": "complete", "u": "user@example.com"],
++            anisetteData: sampleAnisetteData()
++        )
++        #expect(customRequest.value(forHTTPHeaderField: "X-Apple-I-Client-Bundle-Id") == "com.example.App")
++        #expect(customRequest.value(forHTTPHeaderField: "X-Apple-Client-App-Name") == "ExampleApp")
++
++        let omittedPortal = DeveloperPortal(
++            customHeaders: SideSignHeaders(
++                grandSlam: .init(clientBundleID: "", clientAppName: "")
++            )
++        )
++        let omittedRequest = try omittedPortal.makeAuthenticationRequest(
++            parameters: ["o": "init", "u": "user@example.com"],
++            anisetteData: sampleAnisetteData()
++        )
++        #expect(omittedRequest.value(forHTTPHeaderField: "X-Apple-I-Client-Bundle-Id") == nil)
++        #expect(omittedRequest.value(forHTTPHeaderField: "X-Apple-Client-App-Name") == nil)
++    }
++}
+diff --git a/Tests/SideSignTests/SideSignTests.swift b/Tests/SideSignTests/SideSignTests.swift
+index 81e54fe..969d109 100644
+--- a/Tests/SideSignTests/SideSignTests.swift
++++ b/Tests/SideSignTests/SideSignTests.swift
+@@ -6,6 +6,7 @@
+ //  Copyright © 2026 SideSign. All rights reserved.
+ //
+ 
++import Foundation
+ import Testing
+ @testable import SideSign
+ import CodeSignKit
