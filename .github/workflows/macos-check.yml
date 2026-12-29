@@ -45,7 +45,7 @@ jobs:
   probe:
     # Skip the probe job on the weekly cron; that run is build-only.
     if: github.event_name != 'schedule' || github.event.schedule == '20 0 * * *'
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
@@ -173,7 +173,7 @@ jobs:
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '40 0 * * 1')
       || (github.event_name == 'workflow_dispatch' && inputs.full_build)
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
