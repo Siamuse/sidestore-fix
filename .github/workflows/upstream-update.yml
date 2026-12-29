@@ -1,0 +1,311 @@
+name: Upstream stable update (auto-rebase patch)
+
+# Ruler model, automated: when upstream SideStore releases a new
+# stable (the 1cm mark moves), re-apply our patch pieces (the 1mm
+# ticks) without waiting for a human:
+#
+#   1. scripts/try_rebase.py classifies every hunk against the new
+#      stable: clean / already incorporated upstream / conflict.
+#   2. Clean, or only-incorporated hunks dropped (patch shrinks):
+#      swift test + real-code compat harness + IPA build, then
+#      state.json base moves to the new stable, reduced patch pieces
+#      are committed back, and a release carries the IPA.
+#   3. Conflicts: an issue lists the exact failing hunks for the
+#      agent to rebase by hand; the old base stays in state.json
+#      and nothing is built from the new upstream.
+#
+# Runs daily after daily-check, and on dispatch. daily-check also
+# dispatches this when it sees a new stable tag. With no new stable
+# and no force input, this is a no-op.
+
+on:
+  schedule:
+    - cron: "30 0 * * *" # 09:30 JST, after daily/macos checks
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "Upstream ref to rebase onto. Empty = latest stable release."
+        required: false
+        default: ""
+      force:
+        description: "Run even if base_tag already matches"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # commit state/patch pieces, create release
+  issues: write # conflict issue
+
+concurrency:
+  group: upstream-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve target stable vs recorded base
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_REF: ${{ inputs.upstream_ref }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          state = json.load(open("state.json"))
+          base = state.get("base_tag")
+          ref = os.environ.get("INPUT_REF") or ""
+          if not ref:
+              out = subprocess.run(
+                  ["gh", "api",
+                   "repos/SideStore/SideStore/releases/latest",
+                   "--jq", ".tag_name"],
+                  capture_output=True, text=True)
+              ref = out.stdout.strip()
+          force = os.environ.get("FORCE") == "true"
+          needed = bool(ref) and (force or ref != base)
+          print(f"base_tag={base} target_ref={ref} needed={needed}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"base_tag={base or ''}\n")
+              f.write(f"target_ref={ref}\n")
+              f.write(f"needed={str(needed).lower()}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(f"Upstream update: base `{base}` -> target "
+                      f"`{ref}`, needed={needed}\n")
+          PY
+
+      - name: Clone upstream at target ref (with submodules)
+        if: steps.resolve.outputs.needed == 'true'
+        env:
+          TARGET_REF: ${{ steps.resolve.outputs.target_ref }}
+        run: |
+          git clone --depth 1 --branch "$TARGET_REF" \
+            --recurse-submodules --shallow-submodules \
+            https://github.com/SideStore/SideStore.git upstream
+          # Unshallow SideSign so git apply --3way has base blobs.
+          git -C upstream/Dependencies/SideSign fetch --unshallow \
+            || echo "unshallow failed; 3way may be unavailable"
+          git -C upstream log --oneline -1
+          git -C upstream submodule status
+
+      - name: Try rebase patch pieces onto new upstream
+        id: rebase
+        if: steps.resolve.outputs.needed == 'true'
+        env:
+          TARGET_REF: ${{ steps.resolve.outputs.target_ref }}
+        run: |
+          set +e
+          python3 scripts/try_rebase.py \
+            --target upstream/Dependencies/SideSign \
+            --patches-dir patches \
+            --target-ref "$TARGET_REF" \
+            --out-dir reduced-patches \
+            --report rebase-report.json \
+            --markdown rebase-report.md \
+            --apply
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          cat rebase-report.md >> "$GITHUB_STEP_SUMMARY"
+          # Conflicts are handled by the issue step below; do not
+          # fail before it runs. Other errors fail here.
+          if [ "$code" != "0" ] && [ "$code" != "3" ]; then
+            exit "$code"
+          fi
+
+      - name: Open or update conflict issue (old base kept)
+        if: >-
+          steps.resolve.outputs.needed == 'true' &&
+          steps.rebase.outputs.rebase_conflict == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REF: ${{ steps.resolve.outputs.target_ref }}
+          BASE_TAG: ${{ steps.resolve.outputs.base_tag }}
+        run: |
+          {
+            echo "Upstream stable \`$TARGET_REF\` does not take our"
+            echo "patch cleanly. Base stays at \`$BASE_TAG\`; nothing"
+            echo "was applied or built from the new upstream."
+            echo
+            cat rebase-report.md
+            echo
+            echo "Agent: rebase the conflicting hunks in patches/,"
+            echo "then dispatch upstream-update with force=true."
+          } > conflict-issue.md
+          existing=$(gh issue list --state open \
+            --label upstream-update-conflict \
+            --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file conflict-issue.md
+          else
+            gh label create upstream-update-conflict --force \
+              --description "Patch does not rebase onto new upstream" \
+              || true
+            gh issue create \
+              --title "upstream-update: patch conflicts on $TARGET_REF" \
+              --label upstream-update-conflict \
+              --body-file conflict-issue.md
+          fi
+
+      - name: Fail job on conflict (after issue is filed)
+        if: >-
+          steps.resolve.outputs.needed == 'true' &&
+          steps.rebase.outputs.rebase_conflict == 'true'
+        run: |
+          echo "Patch conflicts on new upstream; see issue + report."
+          exit 1
+
+      - name: Select Xcode 26.6 (macos-26 image; xcode-27 runner acquisition failing)
+        if: steps.resolve.outputs.needed == 'true'
+        uses: maxim-lobanov/setup-xcode@v1.7.0
+        with:
+          xcode-version: "26.6"
+
+      - name: Run SideSign tests on new base
+        if: steps.resolve.outputs.needed == 'true'
+        working-directory: upstream/Dependencies/SideSign
+        run: swift test
+
+      - name: Real-code compat harness on new base (1 request)
+        if: steps.resolve.outputs.needed == 'true'
+        run: |
+          mkdir -p harness-build
+          cp -R harness/Sources harness-build/
+          sed "s|__SIDESIGN_PATH__|$GITHUB_WORKSPACE/upstream/Dependencies/SideSign|" \
+            harness/Package.swift.template > harness-build/Package.swift
+          cd harness-build && swift build -c release && cd ..
+          set +e
+          harness-build/.build/release/CompatProbe macos-result.json \
+            | tee macos-probe.log
+          verdict=$(python3 -c \
+            "import json;print(json.load(open('macos-result.json')).get('verdict','broken'))" \
+            2>/dev/null || echo broken)
+          echo "compat verdict on new base: $verdict"
+          cat macos-result.json >> "$GITHUB_STEP_SUMMARY" || true
+          # Broken gate on the new base blocks promotion: keep old
+          # base, let daily-check/agent diagnose. Degraded
+          # (inconclusive probe) does not block.
+          if [ "$verdict" = "broken" ]; then
+            echo "::error::compat probe broken on new upstream base"
+            exit 1
+          fi
+
+      - name: Build unsigned IPA on new base
+        if: steps.resolve.outputs.needed == 'true'
+        run: |
+          brew install ldid xcbeautify
+          cd upstream
+          set -o pipefail
+          NSUnbufferedIO=YES make -B build 2>&1 \
+            | xcbeautify --renderer github-actions
+          make fakesign
+          make ipa
+          ls -lh SideStore.ipa
+          cd ..
+          bash scripts/ipa_check.sh upstream/SideStore.ipa ipa-report.md
+          cat ipa-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload IPA artifact
+        if: steps.resolve.outputs.needed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: SideStore-patched-ipa-${{ steps.resolve.outputs.target_ref }}
+          path: upstream/SideStore.ipa
+          retention-days: 30
+
+      - name: Promote base, shrink patch pieces, commit state
+        if: steps.resolve.outputs.needed == 'true'
+        env:
+          TARGET_REF: ${{ steps.resolve.outputs.target_ref }}
+          OVERALL: ${{ steps.rebase.outputs.rebase_overall }}
+        run: |
+          # Reduced pieces replace patches/ (empty file = piece fully
+          # incorporated upstream). Combined patch is regenerated as
+          # their concatenation; never edit it by hand.
+          cp reduced-patches/*.patch patches/
+          cat patches/01-*.patch patches/02-*.patch patches/03-*.patch \
+            > sidesign-grandslam-fix.patch
+          python3 - <<'PY'
+          import json, os, subprocess
+          from datetime import datetime, timezone
+          state = json.load(open("state.json"))
+          report = json.load(open("rebase-report.json"))
+          def rev(path):
+              return subprocess.run(["git", "-C", path, "rev-parse",
+                                     "HEAD"], capture_output=True,
+                                    text=True).stdout.strip()
+          state["base_tag"] = os.environ["TARGET_REF"]
+          state["base_commit"] = rev("upstream")
+          state["sidesign_commit"] = rev("upstream/Dependencies/SideSign")
+          state["patch_status"] = {
+              "clean": "applied", "reduced": "reduced",
+              "incorporated": "dropped"}[os.environ["OVERALL"]]
+          state["patch_pieces"] = {
+              p["piece"]: {
+                  "status": p["status"],
+                  "files": {f["path"]: f["status"]
+                            for f in p["files"]},
+              } for p in report["pieces"]}
+          state["last_upstream_update"] = {
+              "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "to": os.environ["TARGET_REF"],
+              "overall": os.environ["OVERALL"],
+          }
+          json.dump(state, open("state.json", "w"), indent=2,
+                    sort_keys=True)
+          print(json.dumps(state["patch_pieces"], indent=2))
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add state.json patches sidesign-grandslam-fix.patch
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+          else
+            git commit -m \
+              "upstream-update: base $TARGET_REF, patch $OVERALL [skip ci]"
+            git pull --rebase origin "${GITHUB_REF_NAME}" || true
+            git push
+          fi
+
+      - name: Release IPA for new base
+        if: steps.resolve.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REF: ${{ steps.resolve.outputs.target_ref }}
+          OVERALL: ${{ steps.rebase.outputs.rebase_overall }}
+        run: |
+          tag="sidestore-${TARGET_REF}-patched"
+          {
+            echo "Patched SideStore on upstream stable \`$TARGET_REF\`."
+            echo "Patch rebase result: **$OVERALL**."
+            echo
+            cat rebase-report.md
+            echo
+            cat ipa-report.md
+          } > release-notes.md
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" upstream/SideStore.ipa --clobber
+            gh release edit "$tag" --notes-file release-notes.md
+          else
+            gh release create "$tag" upstream/SideStore.ipa \
+              --title "SideStore $TARGET_REF (patched)" \
+              --notes-file release-notes.md
+          fi
+
+      - name: Close conflict issue on successful promotion
+        if: steps.resolve.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REF: ${{ steps.resolve.outputs.target_ref }}
+        run: |
+          existing=$(gh issue list --state open \
+            --label upstream-update-conflict \
+            --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body \
+              "Promoted to upstream \`$TARGET_REF\`; closing."
+            gh issue close "$existing"
+          fi
