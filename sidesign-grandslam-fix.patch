@@ -603,10 +603,10 @@ index 53d3070..9b22331 100644
  
      // https://idmsa.apple.com/appleauth/auth/devices
 diff --git a/Sources/DeveloperPortal/Authentication.swift b/Sources/DeveloperPortal/Authentication.swift
-index 0b8e0f2..0839591 100644
+index 0b8e0f2..6b21d29 100644
 --- a/Sources/DeveloperPortal/Authentication.swift
 +++ b/Sources/DeveloperPortal/Authentication.swift
-@@ -27,7 +27,12 @@ public extension DeveloperPortal {
+@@ -27,12 +27,21 @@ public extension DeveloperPortal {
          debugLog("[SideSign] Starting authenticate...")
          verboseLog("[SideSign] Authenticating Apple ID: \(sanitizedAppleID)")
  
@@ -620,7 +620,16 @@ index 0b8e0f2..0839591 100644
              "bootstrap": true,
              "icscrec": true,
              "pbe": false,
-@@ -40,10 +45,13 @@ public extension DeveloperPortal {
+             "prkgen": true,
+             "svct": customHeaders.grandSlam.service,
++            // GrandSlam requires the client app to name itself in cpd
++            // too (capp), not only via headers; header-only naming
++            // still drew -20970 in the daily compat probe.
++            "capp": customHeaders.grandSlam.clientAppName,
+             "loc": anisetteData.locale,
+             "X-Apple-Locale": anisetteData.locale,
+             "X-Apple-I-MD": anisetteData.oneTimePassword,
+@@ -40,10 +49,13 @@ public extension DeveloperPortal {
              "X-Mme-Device-Id": anisetteData.deviceID,
              "X-Apple-I-MD-LU": anisetteData.localUserID,
              "X-Apple-I-MD-RINFO": anisetteData.routingInfo,
@@ -635,7 +644,7 @@ index 0b8e0f2..0839591 100644
  
          guard let srpClient = SRPClient(),
                let publicKey = srpClient.startAuthentication()
-@@ -302,9 +310,42 @@ public extension DeveloperPortal {
+@@ -302,9 +314,42 @@ public extension DeveloperPortal {
          return AuthSession(account: account, session: session)
      }
  
@@ -679,7 +688,7 @@ index 0b8e0f2..0839591 100644
  
          let parameters: [String: any Sendable] = [
              "Header": ["Version": h.grandSlam.headerVersion],
-@@ -317,14 +358,99 @@ public extension DeveloperPortal {
+@@ -317,14 +362,100 @@ public extension DeveloperPortal {
          request.httpMethod = "POST"
          request.httpBody = plistData
  
@@ -701,6 +710,7 @@ index 0b8e0f2..0839591 100644
 +        if !h.grandSlam.clientAppName.isEmpty {
 +            headers["X-Apple-Client-App-Name"] = h.grandSlam.clientAppName
 +        }
++        headers["X-Apple-App-Info"] = h.grandSlam.authApp
 +        // Signed hot-patch header rules (allowlist-validated at
 +        // accept time; cannot set Authorization/Cookie/Host/...).
 +        patch?.applyHeaders(to: &headers)
@@ -781,7 +791,7 @@ index 0b8e0f2..0839591 100644
  
          if let allHeaders = request.allHTTPHeaderFields {
              verboseLog("[SideSign] sendAuthenticationRequest HTTP headers: \(prettyJSONString(from: sanitizeHeadersForLogging(allHeaders)))")
-@@ -332,7 +458,7 @@ public extension DeveloperPortal {
+@@ -332,7 +463,7 @@ public extension DeveloperPortal {
  
          let (data, response): (Data, URLResponse)
          do {
@@ -790,7 +800,7 @@ index 0b8e0f2..0839591 100644
          } catch {
              debugLog("[SideSign] sendAuthenticationRequest network error: \(error)")
              throw error
-@@ -341,6 +467,19 @@ public extension DeveloperPortal {
+@@ -341,6 +472,19 @@ public extension DeveloperPortal {
          let httpResponse = response as? HTTPURLResponse
          let statusCode = httpResponse?.statusCode ?? 0
  
@@ -810,7 +820,7 @@ index 0b8e0f2..0839591 100644
          guard !data.isEmpty else {
              debugLog("[SideSign] Auth endpoint returned 0 bytes (HTTP \(statusCode))")
              throw ServerError.badServerResponse(reason: "Auth endpoint returned empty response (0 bytes)", jsonPayload: "0 bytes")
-@@ -348,8 +487,11 @@ public extension DeveloperPortal {
+@@ -348,8 +492,11 @@ public extension DeveloperPortal {
  
          guard let responseDictionary = parsePlistOrJSON(data) else {
              let rawStr = String(data: data, encoding: .utf8) ?? data.hexEncodedString()
@@ -824,7 +834,7 @@ index 0b8e0f2..0839591 100644
          }
  
          let dictionary = (responseDictionary["Response"] as? [String: any Sendable]) ?? responseDictionary
-@@ -363,22 +505,36 @@ public extension DeveloperPortal {
+@@ -363,22 +510,36 @@ public extension DeveloperPortal {
          if errorCode != 0 {
              let errorDesc = status["em"] as? String
              debugLog("[SideSign] Auth endpoint returned error code \(errorCode): \(errorDesc ?? "No error message")")
@@ -872,7 +882,7 @@ index 0b8e0f2..0839591 100644
      private struct FetchedAuthToken {
          let token: String
          let creationDate: Date
-@@ -675,7 +831,7 @@ public extension DeveloperPortal {
+@@ -675,7 +836,7 @@ public extension DeveloperPortal {
              verboseLog("[SideSign] sendTrustedDevice2FACodeRequest HTTP headers: \(prettyJSONString(from: sanitizeHeadersForLogging(allHeaders)))")
          }
  
@@ -881,7 +891,7 @@ index 0b8e0f2..0839591 100644
          let httpResponse = response as? HTTPURLResponse
          let statusCode = httpResponse?.safeStatusCode ?? 0
          try throwIfXMLUIErrorAlert(in: data, statusCode: statusCode, actionName: "sendTrustedDevice2FACodeRequest")
-@@ -717,7 +873,7 @@ public extension DeveloperPortal {
+@@ -717,7 +878,7 @@ public extension DeveloperPortal {
              verboseLog("[SideSign] sendPhone2FACodeRequest HTTP headers: \(prettyJSONString(from: sanitizeHeadersForLogging(allHeaders)))")
          }
  
@@ -890,7 +900,7 @@ index 0b8e0f2..0839591 100644
          let httpResponse = response as? HTTPURLResponse
          let statusCode = httpResponse?.safeStatusCode ?? 0
  
-@@ -805,7 +961,7 @@ public extension DeveloperPortal {
+@@ -805,7 +966,7 @@ public extension DeveloperPortal {
          }
  
          debugLog("[SideSign] Verifying trusted device security code...")
@@ -899,7 +909,7 @@ index 0b8e0f2..0839591 100644
          let verifyHttpResponse = verifyResponse as? HTTPURLResponse
          let verifyStatusCode = verifyHttpResponse?.safeStatusCode ?? 0
  
-@@ -829,7 +985,7 @@ public extension DeveloperPortal {
+@@ -829,7 +990,7 @@ public extension DeveloperPortal {
          }
  
          debugLog("[SideSign] Verifying secondary security code...")
@@ -908,7 +918,7 @@ index 0b8e0f2..0839591 100644
          let verifyHttpResponse = verifyResponse as? HTTPURLResponse
          let verifyStatusCode = verifyHttpResponse?.safeStatusCode ?? 0
  
-@@ -900,7 +1056,8 @@ public extension DeveloperPortal {
+@@ -900,7 +1061,8 @@ public extension DeveloperPortal {
          var request = URLRequest(url: url)
          let a = context.anisetteData
          let h = customHeaders
@@ -918,7 +928,7 @@ index 0b8e0f2..0839591 100644
              "Accept": "application/x-buddyml",
              "Accept-Language": "en-us",
              "Content-Type": "application/x-plist",
-@@ -911,15 +1068,18 @@ public extension DeveloperPortal {
+@@ -911,15 +1073,18 @@ public extension DeveloperPortal {
              "X-Apple-I-MD": a.oneTimePassword,
              "X-Apple-I-MD-M": a.machineID,
              "X-Mme-Device-Id": a.deviceID,
