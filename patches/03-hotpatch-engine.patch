@@ -482,7 +482,7 @@ index 0000000..a8074df
 +    /// Whether an error message/code means the stored anisette
 +    /// identity was rejected, per this patch's extra rules.
 +    public func isStaleIdentityError(code: Int?, message: String) -> Bool {
-+        if let code, staleIdentityErrorCodes?.contains(code) == true {
++        if let code, staleIdentityErrorCodes?.contains(Int(code)) == true {
 +            return true
 +        }
 +        let lowered = message.lowercased()
