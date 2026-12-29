@@ -45,7 +45,7 @@ jobs:
   probe:
     # Skip the probe job on the weekly cron; that run is build-only.
     if: github.event_name != 'schedule' || github.event.schedule == '20 0 * * *'
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
@@ -64,16 +64,14 @@ jobs:
           fi
           git -C upstream log --oneline -1
 
-      - name: Apply GrandSlam patch to SideSign
+      - name: Apply patch pieces to SideSign (auto-drop incorporated)
         run: |
-          cd upstream/Dependencies/SideSign
-          git apply --check "$GITHUB_WORKSPACE/sidesign-grandslam-fix.patch"
-          git apply "$GITHUB_WORKSPACE/sidesign-grandslam-fix.patch"
+          python3 scripts/try_rebase.py             --target upstream/Dependencies/SideSign             --patches-dir patches             --target-ref "${{ inputs.upstream_ref || 'main' }}"             --apply
 
-      - name: Select Xcode 27.2 (same as upstream CI)
+      - name: Select Xcode 26.6 (macos-26 image; xcode-27 runner acquisition failing)
         uses: maxim-lobanov/setup-xcode@v1.7.0
         with:
-          xcode-version: "27.2"
+          xcode-version: "26.6"
 
       - name: Run SideSign tests (daily regression signal)
         id: tests
@@ -175,7 +173,7 @@ jobs:
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '40 0 * * 1')
       || (github.event_name == 'workflow_dispatch' && inputs.full_build)
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -193,16 +191,14 @@ jobs:
               https://github.com/SideStore/SideStore.git upstream
           fi
 
-      - name: Apply GrandSlam patch to SideSign
+      - name: Apply patch pieces to SideSign (auto-drop incorporated)
         run: |
-          cd upstream/Dependencies/SideSign
-          git apply --check "$GITHUB_WORKSPACE/sidesign-grandslam-fix.patch"
-          git apply "$GITHUB_WORKSPACE/sidesign-grandslam-fix.patch"
+          python3 scripts/try_rebase.py             --target upstream/Dependencies/SideSign             --patches-dir patches             --target-ref "${{ inputs.upstream_ref || 'main' }}"             --apply
 
-      - name: Select Xcode 27.2 (same as upstream CI)
+      - name: Select Xcode 26.6 (macos-26 image; xcode-27 runner acquisition failing)
         uses: maxim-lobanov/setup-xcode@v1.7.0
         with:
-          xcode-version: "27.2"
+          xcode-version: "26.6"
 
       - name: Install build tools
         run: brew install ldid xcbeautify
@@ -222,7 +218,7 @@ jobs:
           cat ipa-report.md >> "$GITHUB_STEP_SUMMARY"
 
       # Simulator: upstream Makefile has build-and-test against
-      # 'iPhone 17 Pro, OS=26.0'. On the xcode-27 runner that exact
+      # 'iPhone 17 Pro, OS=26.0'. On the macos-26 runner that exact
       # runtime/device may not exist, boot is slow/flaky, and a
       # launch smoke test proves little: SideStore's real paths
       # (pairing file, LocalDevVPN loopback, minimuxer, refresh)
