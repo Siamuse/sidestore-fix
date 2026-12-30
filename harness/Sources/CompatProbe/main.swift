@@ -126,6 +126,34 @@ var attempts: [[String: Any]] = []
 var chosen: (server: String, data: AnisetteData)? = nil
 var fallback: (server: String, data: AnisetteData)? = nil
 
+// "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> ..." and
+// "<Mac15,7> <macOS;27.0;26A5378j> ..." both contain com.apple.akd,
+// so akd alone does not mean current: the official nodes came back
+// 2026-12-30 with a 10.12.6 identity and GrandSlam rejected it
+// (-20970) before the harness ever reached jkcoxson's 27.0 one.
+// Rank by the OS version inside client_info instead.
+func clientInfoVersion(_ clientInfo: String) -> [Int] {
+    for marker in ["<Mac OS X;", "<macOS;"] {
+        if let range = clientInfo.range(of: marker) {
+            let rest = clientInfo[range.upperBound...]
+            let version = rest.prefix(while: { $0 != ";" })
+            return version.split(separator: ".").map { Int($0) ?? 0 }
+        }
+    }
+    return []
+}
+func isNewer(_ a: AnisetteData, than b: AnisetteData?) -> Bool {
+    guard let b else { return true }
+    let va = clientInfoVersion(a.clientInfo)
+    let vb = clientInfoVersion(b.clientInfo)
+    for i in 0..<max(va.count, vb.count) {
+        let x = i < va.count ? va[i] : 0
+        let y = i < vb.count ? vb[i] : 0
+        if x != y { return x > y }
+    }
+    return false
+}
+
 for item in serverData.servers.prefix(16) {
     guard let url = URL(string: item.address) else { continue }
     let provider = RemoteAnisetteDataProvider(serverURL: url)
@@ -146,10 +174,12 @@ for item in serverData.servers.prefix(16) {
         }
         attempts.append(["server": item.address, "ok": true,
                          "client_info": data.clientInfo])
-        if fallback == nil { fallback = (item.address, data) }
-        if data.clientInfo.contains("com.apple.akd") {
+        if isNewer(data, than: fallback?.data) {
+            fallback = (item.address, data)
+        }
+        if data.clientInfo.contains("com.apple.akd"),
+           isNewer(data, than: chosen?.data) {
             chosen = (item.address, data)
-            break
         }
     } catch {
         attempts.append(["server": item.address, "ok": false,
@@ -168,6 +198,10 @@ result["client_info"] = pick.data.clientInfo
 if chosen == nil {
     verdict = "degraded"
     reasons.append("no current akd identity available; used \(pick.server)")
+}
+if (clientInfoVersion(pick.data.clientInfo).first ?? 0) < 14 {
+    if verdict == "ok" { verdict = "degraded" }
+    reasons.append("newest available identity is old: \(pick.data.clientInfo)")
 }
 if pick.data.clientInfo.contains("<macOS;") {
     if verdict == "ok" { verdict = "degraded" }
