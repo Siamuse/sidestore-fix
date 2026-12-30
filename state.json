@@ -429,14 +429,89 @@
   "macos": {
     "anisette_attempts": [
       {
-        "client_info": "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
-        "ok": true,
+        "error": "machineID mismatch provider vs root",
+        "ok": false,
         "server": "https://ani.sidestore.io"
+      },
+      {
+        "error": "machineID mismatch provider vs root",
+        "ok": false,
+        "server": "https://ani.sidestore.app"
+      },
+      {
+        "error": "machineID mismatch provider vs root",
+        "ok": false,
+        "server": "https://ani.sidestore.zip"
+      },
+      {
+        "error": "A TLS error caused the secure connection to fail.",
+        "ok": false,
+        "server": "https://ani.846969.xyz"
+      },
+      {
+        "error": "machineID mismatch provider vs root",
+        "ok": false,
+        "server": "https://new.ani.sidestore.io"
+      },
+      {
+        "client_info": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
+        "ok": true,
+        "server": "https://mac-ani.jkcoxson.com"
+      },
+      {
+        "client_info": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
+        "ok": true,
+        "server": "https://ani.jkcoxson.com"
+      },
+      {
+        "error": "Anisette server returned HTTP status 502: Anisette server https://win.ani.sidestore.io v1 root returned HTTP 502: ",
+        "ok": false,
+        "server": "https://win.ani.sidestore.io"
+      },
+      {
+        "error": "Could not connect to the server.",
+        "ok": false,
+        "server": "https://ani.npeg.us"
+      },
+      {
+        "error": "The request timed out.",
+        "ok": false,
+        "server": "http://5.249.163.88:6969"
+      },
+      {
+        "error": "Anisette server returned HTTP status 500: Anisette server https://anisette.wedotstud.io v1 root returned HTTP 500: 500 - Internal Server Error Internal Server Error",
+        "ok": false,
+        "server": "https://anisette.wedotstud.io"
+      },
+      {
+        "client_info": "<MacBookPro13,2> <macOS;13.1;22C65> <com.apple.AuthKit/1 (com.apple.dt.Xcode/3594.4.19)>",
+        "ok": true,
+        "server": "https://ani.xu30.top"
+      },
+      {
+        "error": "A server with the specified hostname could not be found.",
+        "ok": false,
+        "server": "https://ani.owoellen.rocks"
+      },
+      {
+        "error": "Anisette server returned HTTP status 500: Anisette server https://ani.idevicehacked.com v1 root returned HTTP 500: 500 - Internal Server Error Internal Server Error",
+        "ok": false,
+        "server": "https://ani.idevicehacked.com"
+      },
+      {
+        "error": "The request timed out.",
+        "ok": false,
+        "server": "https://ani.neoarz.com"
+      },
+      {
+        "client_info": "<MacBookPro13,2> <macOS;13.1;22C65> <com.apple.AuthKit/1 (com.apple.dt.Xcode/3594.4.19)>",
+        "ok": true,
+        "server": "https://ani3server.fly.dev"
       }
     ],
-    "anisette_server": "https://ani.sidestore.io",
-    "checked_at": "2026-12-30T02:55:11Z",
-    "client_info": "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
+    "anisette_server": "https://mac-ani.jkcoxson.com",
+    "checked_at": "2026-12-30T03:09:50Z",
+    "client_info": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
     "grandslam": {
       "ec": -20970,
       "em": "Your account information was entered incorrectly."
@@ -444,6 +519,7 @@
     "grandslam_requests": 1,
     "probe": "macos-real-code",
     "reasons": [
+      "client_info needs <Mac OS X; normalization (patched code does this)",
       "GrandSlam environment rejection -20970: client app identity rejected (Your account information was entered incorrectly.)"
     ],
     "verdict": "broken"
