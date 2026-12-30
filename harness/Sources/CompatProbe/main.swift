@@ -69,7 +69,44 @@ func rootDictionary(_ serverURL: URL) async -> [String: String]? {
           (response as? HTTPURLResponse)?.statusCode == 200,
           let json = try? JSONSerialization.jsonObject(with: data) as? [String: String]
     else { return nil }
-    return json
+    return normalizedAnisetteDictionary(json)
+}
+
+// Real v1 root JSON (verified 2026-12-30 against ani.sidestore.io and
+// mac-ani.jkcoxson.com) uses "X-MMe-Client-Info" and carries no
+// User-Agent, while validateAndCreateAnisetteData requires
+// "X-Mme-Client-Info" and "User-Agent" (AnisetteKit header constants).
+// The app path never feeds raw v1 JSON to the validator (AnisetteKit
+// maps fields itself), so normalize here in the harness only:
+// case-insensitive key match against the required set, plus the same
+// default User-Agent SideSign uses when building AnisetteData.
+func normalizedAnisetteDictionary(_ json: [String: String]) -> [String: String] {
+    let requiredKeys = [
+        Constants.Anisette.Headers.machineID,
+        Constants.Anisette.Headers.oneTimePassword,
+        Constants.Anisette.Headers.localUserID,
+        Constants.Anisette.Headers.routingInfo,
+        Constants.Anisette.Headers.deviceID,
+        Constants.Anisette.Headers.serialNumber,
+        Constants.Anisette.Headers.clientInfo,
+        Constants.Anisette.Headers.userAgent,
+        Constants.Anisette.Headers.clientTime,
+        Constants.Anisette.Headers.locale,
+        Constants.Anisette.Headers.timeZone,
+    ]
+    var dict = json
+    for key in requiredKeys where dict[key] == nil {
+        if let match = json.first(where: {
+            $0.key.caseInsensitiveCompare(key) == .orderedSame
+        }) {
+            dict[key] = match.value
+        }
+    }
+    if dict[Constants.Anisette.Headers.userAgent] == nil {
+        dict[Constants.Anisette.Headers.userAgent] =
+            Constants.Anisette.defaultUserAgent
+    }
+    return dict
 }
 
 // 1+2+3: find a usable anisette identity through patched code.
@@ -149,6 +186,9 @@ let clientDictionary: [String: any Sendable] = [
     "pbe": false,
     "prkgen": true,
     "svct": portal.customHeaders.grandSlam.service,
+    // authenticate() names the client app inside cpd too (capp);
+    // header-only naming still got -20970 (daily-check 2026-12-29).
+    "capp": portal.customHeaders.grandSlam.clientAppName,
     "loc": anisette.locale,
     "X-Apple-Locale": anisette.locale,
     "X-Apple-I-MD": anisette.oneTimePassword,
