@@ -5,7 +5,6 @@
     "error -20970 spike: 6 -> 18 issues/48h"
   ],
   "anisette": {
-    "official_down": true,
     "healthy_nodes": [
       "jkcoxson",
       "jkcoxson (Windows ADI)",
@@ -14,333 +13,272 @@
     ],
     "nodes": [
       {
-        "name": "SideStore",
         "address": "https://ani.sidestore.io",
-        "official": true,
-        "root_status": 503,
-        "root_kind": "json",
-        "client_info_status": 200,
         "client_info": "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
         "client_info_format_ok": true,
-        "healthy": false
+        "client_info_status": 200,
+        "healthy": false,
+        "name": "SideStore",
+        "official": true,
+        "root_kind": "json",
+        "root_status": 503
       },
       {
-        "name": "SideStore (.app)",
         "address": "https://ani.sidestore.app",
-        "official": true,
-        "root_status": 503,
-        "root_kind": "json",
-        "client_info_status": null,
         "client_info": null,
         "client_info_format_ok": false,
-        "healthy": false
+        "client_info_status": null,
+        "healthy": false,
+        "name": "SideStore (.app)",
+        "official": true,
+        "root_kind": "json",
+        "root_status": 503
       },
       {
-        "name": "SideStore (.zip)",
         "address": "https://ani.sidestore.zip",
-        "official": true,
-        "root_status": 503,
-        "root_kind": "json",
-        "client_info_status": null,
         "client_info": null,
         "client_info_format_ok": false,
-        "healthy": false
+        "client_info_status": null,
+        "healthy": false,
+        "name": "SideStore (.zip)",
+        "official": true,
+        "root_kind": "json",
+        "root_status": 503
       },
       {
-        "name": "SideStore (.xyz)",
         "address": "https://ani.846969.xyz",
-        "official": true,
-        "root_status": null,
-        "root_kind": "other",
-        "client_info_status": null,
         "client_info": null,
         "client_info_format_ok": false,
-        "healthy": false
+        "client_info_status": null,
+        "healthy": false,
+        "name": "SideStore (.xyz)",
+        "official": true,
+        "root_kind": "other",
+        "root_status": null
       },
       {
-        "name": "SideStore (New)",
         "address": "https://new.ani.sidestore.io",
-        "official": true,
-        "root_status": 503,
-        "root_kind": "json",
-        "client_info_status": 200,
         "client_info": "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
         "client_info_format_ok": true,
-        "healthy": false
-      },
-      {
-        "name": "jkcoxson",
-        "address": "https://mac-ani.jkcoxson.com",
-        "official": false,
-        "root_status": 200,
-        "root_kind": "json",
         "client_info_status": 200,
-        "client_info": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
-        "client_info_format_ok": false,
-        "healthy": true
-      },
-      {
-        "name": "jkcoxson (Windows ADI)",
-        "address": "https://ani.jkcoxson.com",
-        "official": false,
-        "root_status": 200,
-        "root_kind": "json",
-        "client_info_status": 200,
-        "client_info": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
-        "client_info_format_ok": false,
-        "healthy": true
-      },
-      {
-        "name": "SideStore (Windows ADI)",
-        "address": "https://win.ani.sidestore.io",
+        "healthy": false,
+        "name": "SideStore (New)",
         "official": true,
-        "root_status": 502,
+        "root_kind": "json",
+        "root_status": 503
+      },
+      {
+        "address": "https://mac-ani.jkcoxson.com",
+        "client_info": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
+        "client_info_format_ok": false,
+        "client_info_status": 200,
+        "healthy": true,
+        "name": "jkcoxson",
+        "official": false,
+        "root_kind": "json",
+        "root_status": 200
+      },
+      {
+        "address": "https://ani.jkcoxson.com",
+        "client_info": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
+        "client_info_format_ok": false,
+        "client_info_status": 200,
+        "healthy": true,
+        "name": "jkcoxson (Windows ADI)",
+        "official": false,
+        "root_kind": "json",
+        "root_status": 200
+      },
+      {
+        "address": "https://win.ani.sidestore.io",
+        "client_info": null,
+        "client_info_format_ok": false,
+        "client_info_status": 502,
+        "healthy": false,
+        "name": "SideStore (Windows ADI)",
+        "official": true,
         "root_kind": "empty",
-        "client_info_status": 502,
-        "client_info": null,
-        "client_info_format_ok": false,
-        "healthy": false
+        "root_status": 502
       },
       {
-        "name": "nythepegasus",
         "address": "https://ani.npeg.us",
-        "official": false,
-        "root_status": null,
-        "root_kind": "other",
-        "client_info_status": null,
         "client_info": null,
         "client_info_format_ok": false,
-        "healthy": false
+        "client_info_status": null,
+        "healthy": false,
+        "name": "nythepegasus",
+        "official": false,
+        "root_kind": "other",
+        "root_status": null
       },
       {
-        "name": "Macley",
         "address": "http://5.249.163.88:6969",
-        "official": false,
-        "root_status": null,
-        "root_kind": "other",
-        "client_info_status": null,
         "client_info": null,
         "client_info_format_ok": false,
-        "healthy": false
+        "client_info_status": null,
+        "healthy": false,
+        "name": "Macley",
+        "official": false,
+        "root_kind": "other",
+        "root_status": null
       },
       {
-        "name": "WE. Studio",
         "address": "https://anisette.wedotstud.io",
-        "official": false,
-        "root_status": null,
-        "root_kind": "other",
-        "client_info_status": null,
         "client_info": null,
         "client_info_format_ok": false,
-        "healthy": false
+        "client_info_status": null,
+        "healthy": false,
+        "name": "WE. Studio",
+        "official": false,
+        "root_kind": "other",
+        "root_status": null
       },
       {
-        "name": "SteX",
         "address": "https://ani.xu30.top",
-        "official": false,
-        "root_status": 200,
-        "root_kind": "json",
-        "client_info_status": 200,
         "client_info": "<MacBookPro13,2> <macOS;13.1;22C65> <com.apple.AuthKit/1 (com.apple.dt.Xcode/3594.4.19)>",
         "client_info_format_ok": false,
-        "healthy": false
+        "client_info_status": 200,
+        "healthy": false,
+        "name": "SteX",
+        "official": false,
+        "root_kind": "json",
+        "root_status": 200
       },
       {
-        "name": "owoellen",
         "address": "https://ani.owoellen.rocks",
-        "official": false,
-        "root_status": null,
-        "root_kind": "other",
-        "client_info_status": null,
         "client_info": null,
         "client_info_format_ok": false,
-        "healthy": false
+        "client_info_status": null,
+        "healthy": false,
+        "name": "owoellen",
+        "official": false,
+        "root_kind": "other",
+        "root_status": null
       },
       {
-        "name": "iDH Server",
         "address": "https://ani.idevicehacked.com",
-        "official": false,
-        "root_status": 500,
-        "root_kind": "other",
-        "client_info_status": 200,
         "client_info": "<MacBookPro13,2> <macOS;13.1;22C65> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
         "client_info_format_ok": false,
-        "healthy": false
-      },
-      {
-        "name": "neoarz",
-        "address": "https://ani.neoarz.com",
-        "official": false,
-        "root_status": null,
-        "root_kind": "other",
-        "client_info_status": null,
-        "client_info": null,
-        "client_info_format_ok": false,
-        "healthy": false
-      },
-      {
-        "name": "pythonplayer123",
-        "address": "https://ani3server.fly.dev",
-        "official": false,
-        "root_status": null,
-        "root_kind": "other",
-        "client_info_status": 502,
-        "client_info": null,
-        "client_info_format_ok": false,
-        "healthy": false
-      },
-      {
-        "name": "Jayden's Server",
-        "address": "https://ani.jaydenha.uk",
-        "official": false,
-        "root_status": null,
-        "root_kind": "other",
-        "client_info_status": null,
-        "client_info": null,
-        "client_info_format_ok": false,
-        "healthy": false
-      },
-      {
-        "name": "crystall1nedev's server",
-        "address": "https://anisette.crystall1ne.dev",
-        "official": false,
-        "root_status": null,
-        "root_kind": "other",
-        "client_info_status": 500,
-        "client_info": null,
-        "client_info_format_ok": false,
-        "healthy": false
-      },
-      {
-        "name": "ethxn's omnisette server :3",
-        "address": "https://omni.ethxn.xyz",
-        "official": false,
-        "root_status": 200,
-        "root_kind": "json",
         "client_info_status": 200,
+        "healthy": false,
+        "name": "iDH Server",
+        "official": false,
+        "root_kind": "other",
+        "root_status": 500
+      },
+      {
+        "address": "https://ani.neoarz.com",
+        "client_info": null,
+        "client_info_format_ok": false,
+        "client_info_status": null,
+        "healthy": false,
+        "name": "neoarz",
+        "official": false,
+        "root_kind": "other",
+        "root_status": null
+      },
+      {
+        "address": "https://ani3server.fly.dev",
+        "client_info": null,
+        "client_info_format_ok": false,
+        "client_info_status": 502,
+        "healthy": false,
+        "name": "pythonplayer123",
+        "official": false,
+        "root_kind": "other",
+        "root_status": null
+      },
+      {
+        "address": "https://ani.jaydenha.uk",
+        "client_info": null,
+        "client_info_format_ok": false,
+        "client_info_status": null,
+        "healthy": false,
+        "name": "Jayden's Server",
+        "official": false,
+        "root_kind": "other",
+        "root_status": null
+      },
+      {
+        "address": "https://anisette.crystall1ne.dev",
+        "client_info": null,
+        "client_info_format_ok": false,
+        "client_info_status": 500,
+        "healthy": false,
+        "name": "crystall1nedev's server",
+        "official": false,
+        "root_kind": "other",
+        "root_status": null
+      },
+      {
+        "address": "https://omni.ethxn.xyz",
         "client_info": "<MacBookPro13,2> <macOS;13.1;22C65> <com.apple.AuthKit/1 (com.apple.dt.Xcode/3594.4.19)>",
         "client_info_format_ok": false,
-        "healthy": false
+        "client_info_status": 200,
+        "healthy": false,
+        "name": "ethxn's omnisette server :3",
+        "official": false,
+        "root_kind": "json",
+        "root_status": 200
       },
       {
-        "name": "koremi",
         "address": "https://ani.sjwon0368.dpdns.org",
-        "official": false,
-        "root_status": 200,
-        "root_kind": "json",
-        "client_info_status": 200,
         "client_info": "<MacBookPro13,2> <macOS;13.1;22C65> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
         "client_info_format_ok": false,
-        "healthy": true
+        "client_info_status": 200,
+        "healthy": true,
+        "name": "koremi",
+        "official": false,
+        "root_kind": "json",
+        "root_status": 200
       },
       {
-        "name": "uwucloud",
         "address": "https://ani.uwucloud.fun",
-        "official": false,
-        "root_status": 200,
-        "root_kind": "json",
-        "client_info_status": 200,
         "client_info": "<MacBookPro13,2> <macOS;13.1;22C65> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
         "client_info_format_ok": false,
-        "healthy": true
+        "client_info_status": 200,
+        "healthy": true,
+        "name": "uwucloud",
+        "official": false,
+        "root_kind": "json",
+        "root_status": 200
       },
       {
-        "name": "Lill q",
         "address": "https://anisette.lillq.me",
-        "official": false,
-        "root_status": 200,
-        "root_kind": "html",
-        "client_info_status": 404,
         "client_info": null,
         "client_info_format_ok": false,
-        "healthy": false
+        "client_info_status": 404,
+        "healthy": false,
+        "name": "Lill q",
+        "official": false,
+        "root_kind": "html",
+        "root_status": 200
       }
-    ]
+    ],
+    "official_down": true
   },
   "base_commit": "a6cb0e7",
   "base_tag": null,
   "compat": {
-    "verdict": "broken",
     "reasons": [
       "client_info needs <Mac OS X; normalization (patched code does this)",
       "GrandSlam gate: environment rejection: client app identity rejected (ec=-20970, em='Your account information was entered incorrectly.'; variants tried: patched->-20970, xcode->-20970, none->-20970)"
     ],
     "result": {
       "anisette_node": "jkcoxson",
-      "missing_fields": [],
+      "developer_services": "not probed: no unauthenticated signal",
       "grandslam": {
-        "http_status": 200,
-        "ec": -20970,
-        "em": "Your account information was entered incorrectly.",
-        "note": "environment rejection: client app identity rejected",
-        "outcome": "env_reject",
-        "requests": 3,
         "attempts": [
           {
-            "variant": "patched",
-            "http_status": 200,
             "ec": -20970,
             "em": "Your account information was entered incorrectly.",
+            "http_status": 200,
             "note": "environment rejection: client app identity rejected",
             "outcome": "env_reject",
             "sent": {
-              "variant": "patched",
-              "headers": {
-                "Content-Type": "text/x-xml-plist",
-                "X-MMe-Client-Info": "<Mac15,7> <Mac OS X;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
-                "X-Apple-I-SRL-NO": "C02000000000",
-                "Accept": "*/*",
-                "User-Agent": "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)",
-                "Connection": "close",
-                "X-Apple-I-Client-Bundle-Id": "com.SideStore.SideStore",
-                "X-Apple-Client-App-Name": "SideStore",
-                "X-Apple-App-Info": "com.apple.gs.xcode.auth"
-              },
-              "cpd_keys": [
-                "X-Apple-I-Client-Time",
-                "X-Apple-I-MD",
-                "X-Apple-I-MD-LU",
-                "X-Apple-I-MD-M",
-                "X-Apple-I-MD-RINFO",
-                "X-Apple-I-SRL-NO",
-                "X-Apple-I-TimeZone",
-                "X-Apple-Locale",
-                "X-Mme-Device-Id",
-                "bootstrap",
-                "capp",
-                "icscrec",
-                "loc",
-                "pbe",
-                "prkgen",
-                "svct"
-              ],
+              "client_info_raw": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
               "cpd_capp": "SideStore",
               "cpd_empty_identity_keys": [],
-              "serial_source": "fallback",
-              "client_info_raw": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-            }
-          },
-          {
-            "variant": "xcode",
-            "http_status": 200,
-            "ec": -20970,
-            "em": "Your account information was entered incorrectly.",
-            "note": "environment rejection: client app identity rejected",
-            "outcome": "env_reject",
-            "sent": {
-              "variant": "xcode",
-              "headers": {
-                "Content-Type": "text/x-xml-plist",
-                "X-MMe-Client-Info": "<Mac15,7> <Mac OS X;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
-                "X-Apple-I-SRL-NO": "C02000000000",
-                "Accept": "*/*",
-                "User-Agent": "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)",
-                "Connection": "close",
-                "X-Apple-I-Client-Bundle-Id": "com.apple.dt.Xcode",
-                "X-Apple-Client-App-Name": "Xcode",
-                "X-Apple-App-Info": "com.apple.gs.xcode.auth",
-                "X-Xcode-Version": "26.6 (17F113)"
-              },
               "cpd_keys": [
                 "X-Apple-I-Client-Time",
                 "X-Apple-I-MD",
@@ -359,29 +297,77 @@
                 "prkgen",
                 "svct"
               ],
-              "cpd_capp": "Xcode",
-              "cpd_empty_identity_keys": [],
+              "headers": {
+                "Accept": "*/*",
+                "Connection": "close",
+                "Content-Type": "text/x-xml-plist",
+                "User-Agent": "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)",
+                "X-Apple-App-Info": "com.apple.gs.xcode.auth",
+                "X-Apple-Client-App-Name": "SideStore",
+                "X-Apple-I-Client-Bundle-Id": "com.SideStore.SideStore",
+                "X-Apple-I-SRL-NO": "C02000000000",
+                "X-MMe-Client-Info": "<Mac15,7> <Mac OS X;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+              },
               "serial_source": "fallback",
-              "client_info_raw": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-            }
+              "variant": "patched"
+            },
+            "variant": "patched"
           },
           {
-            "variant": "none",
-            "http_status": 200,
             "ec": -20970,
             "em": "Your account information was entered incorrectly.",
+            "http_status": 200,
             "note": "environment rejection: client app identity rejected",
             "outcome": "env_reject",
             "sent": {
-              "variant": "none",
+              "client_info_raw": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
+              "cpd_capp": "Xcode",
+              "cpd_empty_identity_keys": [],
+              "cpd_keys": [
+                "X-Apple-I-Client-Time",
+                "X-Apple-I-MD",
+                "X-Apple-I-MD-LU",
+                "X-Apple-I-MD-M",
+                "X-Apple-I-MD-RINFO",
+                "X-Apple-I-SRL-NO",
+                "X-Apple-I-TimeZone",
+                "X-Apple-Locale",
+                "X-Mme-Device-Id",
+                "bootstrap",
+                "capp",
+                "icscrec",
+                "loc",
+                "pbe",
+                "prkgen",
+                "svct"
+              ],
               "headers": {
-                "Content-Type": "text/x-xml-plist",
-                "X-MMe-Client-Info": "<Mac15,7> <Mac OS X;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
-                "X-Apple-I-SRL-NO": "C02000000000",
                 "Accept": "*/*",
+                "Connection": "close",
+                "Content-Type": "text/x-xml-plist",
                 "User-Agent": "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)",
-                "Connection": "close"
+                "X-Apple-App-Info": "com.apple.gs.xcode.auth",
+                "X-Apple-Client-App-Name": "Xcode",
+                "X-Apple-I-Client-Bundle-Id": "com.apple.dt.Xcode",
+                "X-Apple-I-SRL-NO": "C02000000000",
+                "X-MMe-Client-Info": "<Mac15,7> <Mac OS X;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
+                "X-Xcode-Version": "26.6 (17F113)"
               },
+              "serial_source": "fallback",
+              "variant": "xcode"
+            },
+            "variant": "xcode"
+          },
+          {
+            "ec": -20970,
+            "em": "Your account information was entered incorrectly.",
+            "http_status": 200,
+            "note": "environment rejection: client app identity rejected",
+            "outcome": "env_reject",
+            "sent": {
+              "client_info_raw": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
+              "cpd_capp": null,
+              "cpd_empty_identity_keys": [],
               "cpd_keys": [
                 "X-Apple-I-Client-Time",
                 "X-Apple-I-MD",
@@ -399,28 +385,42 @@
                 "prkgen",
                 "svct"
               ],
-              "cpd_capp": null,
-              "cpd_empty_identity_keys": [],
+              "headers": {
+                "Accept": "*/*",
+                "Connection": "close",
+                "Content-Type": "text/x-xml-plist",
+                "User-Agent": "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)",
+                "X-Apple-I-SRL-NO": "C02000000000",
+                "X-MMe-Client-Info": "<Mac15,7> <Mac OS X;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+              },
               "serial_source": "fallback",
-              "client_info_raw": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
-            }
+              "variant": "none"
+            },
+            "variant": "none"
           }
-        ]
+        ],
+        "ec": -20970,
+        "em": "Your account information was entered incorrectly.",
+        "http_status": 200,
+        "note": "environment rejection: client app identity rejected",
+        "outcome": "env_reject",
+        "requests": 3
       },
-      "developer_services": "not probed: no unauthenticated signal"
-    }
+      "missing_fields": []
+    },
+    "verdict": "broken"
   },
   "error_counts_48h": {
     "-20970": 18,
-    "-29004": 5,
-    "-22410": 1,
     "-22406": 1,
+    "-22410": 1,
+    "-23782": 0,
+    "-29004": 5,
+    "-45061": 3,
     "-80045": 0,
     "-80046": 1,
-    "-23782": 0,
-    "-45061": 3,
-    "503": 6,
-    "502": 1
+    "502": 1,
+    "503": 6
   },
   "last_check": "2027-01-02T00:52:20+00:00",
   "last_seen_stable_tag": "0.7.0-alpha",
@@ -433,8 +433,8 @@
         "server": "https://ani.sidestore.io"
       },
       {
-        "client_info": "<MacBookPro13,3> <Mac OS X;10.12.6;16G29> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
-        "ok": true,
+        "error": "Anisette server returned HTTP status 503: Anisette server https://ani.sidestore.app v1 root returned HTTP 503: {\"message\":\"server busy\",\"result\":\"Busy\"}",
+        "ok": false,
         "server": "https://ani.sidestore.app"
       },
       {
@@ -443,12 +443,12 @@
         "server": "https://ani.sidestore.zip"
       },
       {
-        "error": "A TLS error caused the secure connection to fail.",
+        "error": "The request timed out.",
         "ok": false,
         "server": "https://ani.846969.xyz"
       },
       {
-        "error": "Anisette server returned HTTP status 503: Anisette server https://new.ani.sidestore.io v1 root returned HTTP 503: {\"message\":\"server busy\",\"result\":\"Busy\"}",
+        "error": "The request timed out.",
         "ok": false,
         "server": "https://new.ani.sidestore.io"
       },
@@ -478,7 +478,7 @@
         "server": "http://5.249.163.88:6969"
       },
       {
-        "error": "Anisette server returned HTTP status 500: Anisette server https://anisette.wedotstud.io v1 root returned HTTP 500: 500 - Internal Server Error Internal Server Error",
+        "error": "Anisette server returned HTTP status 500: Anisette server https://anisette.wedotstud.io v1 root returned HTTP 500: <html> <head><title>500 Internal Server Error</title></head> <body> <center><h1>500 Internal Server Error</h1></center> <hr><center>nginx</center> </body> </html>",
         "ok": false,
         "server": "https://anisette.wedotstud.io"
       },
@@ -503,13 +503,13 @@
         "server": "https://ani.neoarz.com"
       },
       {
-        "client_info": "<MacBookPro13,2> <macOS;13.1;22C65> <com.apple.AuthKit/1 (com.apple.dt.Xcode/3594.4.19)>",
-        "ok": true,
+        "error": "Anisette server returned HTTP status 502: Anisette server https://ani3server.fly.dev v1 root returned HTTP 502: ",
+        "ok": false,
         "server": "https://ani3server.fly.dev"
       }
     ],
     "anisette_server": "https://mac-ani.jkcoxson.com",
-    "checked_at": "2027-01-01T01:35:40Z",
+    "checked_at": "2027-01-02T01:24:38Z",
     "client_info": "<Mac15,7> <macOS;27.0;26A5378j> <com.apple.AuthKit/1 (com.apple.akd/1.0)>",
     "grandslam": {
       "ec": -20970,
